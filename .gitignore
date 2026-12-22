@@ -1,0 +1,12 @@
+Binaries/
+Build/
+Content/Materials/
+DerivedDataCache/
+Intermediate/
+Saved/
+Dist/
+*.sln
+*.code-workspace
+Makefile
+.vscode/
+__pycache__/

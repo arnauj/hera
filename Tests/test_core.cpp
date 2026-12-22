@@ -1,0 +1,161 @@
+// Bots que juegan con los mismos mandos que una persona. Uso: test_core [nombre]; sin nombre, los ejecuta todos.
+#include "Game.h"
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <functional>
+using namespace hera;
+
+struct Bot {
+	Game g; Input in; float t = 0;
+	Bot() { g.headless = true; g.init(); press([&] { in.jump = true; }); tick(20); }
+	void tick(int n = 1) { for (int i = 0; i < n; i++) { g.step(1 / 60.f, in); t += 1 / 60.f; } }
+	void press(const std::function<void()>& f) { in = Input{}; tick(30); f(); tick(2); in = Input{}; tick(2); }
+	void put(V3 p) { g.pl.p = p + V3(0, 0, 3); g.pl.v = {}; in = Input{}; tick(20); }
+	float steer(V3 to, float slow = 60) { V3 d = to - g.pl.p; float l = len2D(d), k = l > 1 ? std::fmin(1.f, l / slow) / l : 0, c = std::cos(g.camYaw), s = std::sin(g.camYaw); in.my = (d.x * c + d.y * s) * k; in.mx = (-d.x * s + d.y * c) * k; return l; }
+	bool walk(V3 to, float r = 40, float limit = 20) { float end = t + limit; while (t < end) { if (steer(to) < r) { in = Input{}; tick(4); return true; } tick(); } in = Input{}; return false; }
+	// kind: 0 salto + hélice, 1 voltereta atrás, 2 salto largo
+	bool hop(V3 to, int kind = 0, float tol = 90) {
+		in = Input{}; if (kind == 1) { tick(12); in.crouch = true; tick(8); } else if (kind == 2) { steer(to); tick(14); in.crouch = true; tick(2); }
+		in.jump = true; tick(2); in.crouch = false; bool hov = false;
+		for (int i = 0; i < 260; i++) {
+			float l = steer(to, 110); Player& p = g.pl;
+			if (!hov && i > 6 && p.v.z < 0 && p.p.z < to.z + 130 && l > 60) { in.jump = false; tick(); in.jump = true; hov = true; }
+			if (hov && l < 30) in.jump = false;
+			tick(); if (p.grounded && i > 4) break; if (p.swimming) break;
+		}
+		in = Input{}; tick(3);
+		bool ok = g.pl.grounded && len2D(g.pl.p - to) < tol && std::fabs(g.pl.p.z - to.z) < 60;
+		if (!ok) printf("   salto fallido: en (%.0f %.0f %.0f), objetivo (%.0f %.0f %.0f)\n", g.pl.p.x, g.pl.p.y, g.pl.p.z, to.x, to.y, to.z);
+		return ok;
+	}
+	void pound() { in = Input{}; in.jump = true; tick(14); in.jump = false; in.crouch = true; tick(3); in.crouch = false; tick(40); }
+	V3 top(int s) const { const Solid& q = g.world.solids[size_t(s)]; return {q.c.x, q.c.y, q.top()}; }
+	int solidAt(float x, float y, float minZ = -1e9f) const { for (size_t i = 0; i < g.world.solids.size(); i++) { const Solid& s = g.world.solids[i]; if (len2D(s.c - V3(x, y, 0)) < 5 && s.top() > minZ) return int(i); } return -1; }
+};
+#define CHECK(c) do { if (!(c)) { printf("   falla: %s (línea %d) pos (%.0f %.0f %.0f)\n", #c, __LINE__, b.g.pl.p.x, b.g.pl.p.y, b.g.pl.p.z); return false; } } while (0)
+
+static bool camino(Bot& b) { // playa -> aldea -> sendero -> borde del cráter, todo a pie
+	CHECK(b.g.mode == Mode::Play && b.g.pl.grounded);
+	CHECK(b.walk({-5000, 100, 0})); CHECK(b.walk({-3700, 0, 0})); CHECK(b.walk({-3350, 330, 0})); CHECK(b.walk({-2500, 300, 0}));
+	for (size_t i = 0; i < b.g.world.path.size(); i += 6) { b.g.pl.invuln = 1; CHECK(b.walk(b.g.world.path[i], 90, 12)); }
+	CHECK(b.g.pl.p.z > 2600); CHECK(b.g.biscuitCount() >= 10); return true;
+}
+static bool cumbre(Bot& b) {
+	V3 e = b.g.world.path.back(); b.put(b.g.world.ground(e.x, e.y));
+	float a0 = std::atan2(e.y, e.x - 3800);
+	for (int i = 0; i < 4; i++) { float a = a0 + .26f * float(i + 1); int s = b.solidAt(3800 + std::cos(a) * 1230, std::sin(a) * 1230, 2500); CHECK(s >= 0); CHECK(b.hop(b.top(s), 1)); }
+	b.tick(20); CHECK(b.g.boneGot[0]); return true;
+}
+static bool cielo(Bot& b) {
+	World& w = b.g.world; V3 p = w.pads[0]; float z = p.z + 1050;
+	b.put(w.ground(p.x, p.y - 260)); V3 s0(-2300, 3050, z);
+	b.in.my = 0; for (int i = 0; i < 400 && b.g.pl.p.z < z + 60; i++) { b.steer(p, 200); b.tick(); }
+	for (int i = 0; i < 300 && !b.g.pl.grounded; i++) { b.steer(s0, 150); b.tick(); }
+	CHECK(std::fabs(b.g.pl.p.z - z) < 5);
+	V3 side = w.puppies[0]; CHECK(b.walk(s0 + V3(-190, 60, 0))); CHECK(b.hop(side)); b.tick(5); CHECK(b.g.puppyGot[0]);
+	CHECK(b.walk(side + V3(100, -30, 0), 30)); CHECK(b.hop(s0 + V3(-150, 50, 0), 0, 160));
+	V3 s1(-1500, 3500, z + 170), s2(-300, 3150, z + 330), s3(300, 2300, z + 560), st = s2 + V3(170, -430, 200);
+	CHECK(b.walk(s0 + V3(220, 125, 0), 30)); CHECK(b.hop(s1 + V3(-90, -50, 0), 0, 150)); CHECK(b.walk(s1 + V3(140, -20, 0), 25));
+	int m = w.movers[0].solid;
+	for (int i = 0; i < 900 && len2D(b.top(m) - w.movers[0].a) > 60; i++) b.tick();
+	CHECK(b.hop(b.top(m), 0, 110));
+	for (int i = 0; i < 900 && len2D(b.top(m) - w.movers[0].b) > 40; i++) { b.steer(b.top(m)); b.tick(); CHECK(b.g.pl.grounded); }
+	CHECK(b.hop(s2 + V3(-110, 0, 0), 0, 150)); CHECK(b.walk(s2 + V3(60, -140, 0), 30)); CHECK(b.hop(st, 1)); CHECK(b.hop(s3 + V3(-60, 210, 0), 1, 160)); CHECK(b.walk(w.bones[1], 60)); b.tick(20); CHECK(b.g.boneGot[1]); return true;
+}
+static bool laguna(Bot& b) {
+	World& w = b.g.world; b.put(w.ground(w.button.x, w.button.y)); b.pound(); CHECK(b.g.timedLeft > 10);
+	for (int k : w.timed) CHECK(b.hop(b.top(k)));
+	int mid = b.solidAt(500, 6000, 300); CHECK(mid >= 0); CHECK(b.hop(b.top(mid) + V3(80, 30, 0), 0, 150)); b.walk(w.bones[4], 60, 3); b.tick(10); CHECK(b.g.boneGot[4]);
+	printf("   sobraron %.1f s\n", b.g.timedLeft); return true;
+}
+static bool ruinas(Bot& b) {
+	World& w = b.g.world; b.put(w.ground(-60, -6200)); V3 bone = w.bones[5]; Player& p = b.g.pl;
+	b.in.jump = true; b.tick(16); b.in.jump = false; float dir = 1; int kicks = 0;
+	for (int i = 0; i < 1500; i++) {
+		V3 t(p.p.x, p.p.y + dir * 300, 0); if (p.p.z > bone.z - 60) t = bone; b.steer(t); b.tick();
+		if (p.wallT > .1f && p.p.z < bone.z - 90) { b.in.jump = true; b.tick(3); b.in.jump = false; dir = p.v.y > 0 ? 1.f : -1.f; kicks++; }
+		if (b.g.boneGot[5]) { printf("   %d saltos de pared\n", kicks); return true; }
+	}
+	CHECK(b.g.boneGot[5]); return true;
+}
+static bool naufragio(Bot& b) {
+	World& w = b.g.world; b.put(w.ground(-6060, 5260)); V3 s(-7900, 7050, 0);
+	const float sx[4] = {-6350, -6600, -6900, -7200}, sy[4] = {5600, 6000, 6350, 6780};
+	for (int i = 0; i < 4; i++) CHECK(b.hop(b.top(b.solidAt(sx[i], sy[i])), 0, 110));
+	CHECK(b.hop(s + V3(450, 60, 240), 0, 150)); CHECK(b.walk(s + V3(60, 90, 0), 30)); CHECK(b.walk(s + V3(-200, 60, 0), 30));
+	CHECK(b.hop(s + V3(-60, 90, 532), 1)); CHECK(b.hop(s + V3(200, 170, 672))); CHECK(b.hop(s + V3(330, -90, 812))); CHECK(b.hop(s + V3(230, -30, 945), 0, 110));
+	for (V3 q : {V3(170, -90, 0), V3(90, -60, 0), V3(80, 0, 0)}) b.walk(s + q, 25, 2);
+	b.tick(10); CHECK(b.g.boneGot[6]); return true;
+}
+static bool cachorros(Bot& b) {
+	World& w = b.g.world; b.put(w.puppies[2] + V3(-300, 200, 60)); b.g.pl.invuln = 9; CHECK(b.walk(w.puppies[2], 70)); b.put(w.puppies[3] + V3(-300, 0, 60)); CHECK(b.walk(w.puppies[3], 70));
+	b.put(w.ground(-4500, -3330)); CHECK(b.hop(w.puppies[1], 1, 130));
+	b.put(w.ground(-2700, -9000, 40)); for (int i = 0; i < 900 && len2D(b.g.pl.p - w.puppies[4]) > 215; i++) { b.steer(w.puppies[4]); b.tick(); } CHECK(b.g.pl.swimming); CHECK(b.hop(w.puppies[4], 0, 150));
+	b.tick(5); CHECK(b.g.puppyCount() == 4); b.put(w.puppies[0]); b.tick(10); CHECK(b.g.puppyCount() == 5); CHECK(b.g.boneOut[2]);
+	b.put(w.ground(w.village.x - 400, -120)); b.walk(w.bones[2], 60, 6); b.tick(30); CHECK(b.g.boneGot[2]); return true;
+}
+static bool galletas(Bot& b) { // todas flotan en un sitio alcanzable: ni enterradas ni dentro de un sólido
+	World& w = b.g.world; int bad = 0;
+	for (V3 c : w.biscuits) { if (c.z < w.height(c.x, c.y) + 5) { bad++; printf("   enterrada (%.0f %.0f)\n", c.x, c.y); } for (const Solid& s : w.solids) if (s.on && s.kind == Solid::Cyl && len2D(c - s.c) < s.h.x && c.z < s.top() && c.z > s.bottom()) { bad++; printf("   en sólido (%.0f %.0f %.0f)\n", c.x, c.y, c.z); } }
+	CHECK(bad == 0); for (V3 c : w.biscuits) { b.g.pl.invuln = 1; b.g.pl.hp = 4; b.g.pl.p = c - V3(0, 0, 40); b.g.pl.v = {}; b.tick(1); }
+	CHECK(b.g.biscuitCount() == int(w.biscuits.size())); CHECK(b.g.boneOut[3]); return true;
+}
+static bool jefe(Bot& b) {
+	Game& g = b.g; b.put(g.world.arena + V3(-420, 200, 0)); b.tick(60); CHECK(g.boss.s == Game::BossS::Sleep); // sin huesos no despierta
+	for (int i : {0, 1, 4, 5}) g.boneGot[i] = true;
+	int lost = 0, hp = g.pl.hp; float side = 1;
+	for (int i = 0; i < 60 * 90 && g.boss.s != Game::BossS::Dead; i++) {
+		V3 to = g.boss.p - g.pl.p; V3 d = norm({to.x, to.y, 0}), o = g.pl.p - g.world.arena; b.in = Input{};
+		if (g.boss.s == Game::BossS::Dizzy) { b.steer(g.boss.p, 1); if (len2D(to) < 255) b.in.spin = i % 4 < 2; }
+		else if (g.boss.s == Game::BossS::Charge || g.boss.s == Game::BossS::Tell) { V3 q(-d.y * side, d.x * side, 0); if (len2D(o + q * 200) > 700) { side = -side; q = -q; } b.steer(g.pl.p + q * 300, 1); if (g.boss.s == Game::BossS::Charge && len2D(to) < 480) b.in.jump = true; }
+		else { V3 q = -d * 1.f - norm({o.x, o.y, 0}) * (len2D(o) / 500); b.steer(g.pl.p + q * 300, 1); if (g.boss.ring > 0 && len2D(to) - g.boss.ring < 170 && len2D(to) > g.boss.ring) b.in.jump = true; }
+		if (b.in.jump == false && !g.pl.grounded && g.pl.v.z > 0) b.in.jump = true;
+		b.tick(); if (g.pl.hp < hp) lost++; hp = g.pl.hp;
+	}
+	CHECK(g.boss.s == Game::BossS::Dead); printf("   vencido, golpes recibidos: %d\n", lost); b.in = Input{}; b.tick(40);
+	CHECK(b.walk(g.world.bones[7], 80) || g.boneGot[7]); b.tick(20); CHECK(g.boneGot[7]);
+	b.tick(150); for (int i = 0; i < 500 && g.pl.p.z < g.world.arena.z + 900; i++) { b.steer(g.world.pads[1], 150); b.tick(); } CHECK(g.pl.p.z > g.world.arena.z + 800); return true; // el muelle permite salir
+}
+static bool camara(Bot& b) { // en la arena, la cámara nunca queda dentro del suelo ni de una roca
+	Game& g = b.g; for (int i : {0, 1, 4, 5}) g.boneGot[i] = true;
+	for (int k = 0; k < 96; k++) {
+		float a = float(k % 12) * kPi / 6, r = k < 48 ? 640.f : 350.f; g.boss = Game::Boss{}; g.boss.p = g.world.arena; g.pl.v = {};
+		g.pl.p = g.world.arena + V3(std::cos(a) * r, std::sin(a) * r, 5); g.camYaw = float(k / 12 % 4) * kPi / 2 + a;
+		for (int i = 0; i < 60; i++) { g.pl.invuln = 9; b.tick(); if (i < 30) continue; V3 c = g.camPos; CHECK(c.z > g.world.height(c.x, c.y) + 30);
+			for (const Solid& s : g.world.solids) CHECK(!(s.on && s.kind == Solid::Cyl && s.h.x > 40 && len2D(c - s.c) < s.h.x && c.z < s.top() && c.z > s.bottom())); }
+	}
+	return true;
+}
+static bool partida(Bot& b) { // daño, muerte, guardado, final y pausa
+	Game& g = b.g; int hp = g.pl.hp; b.put(g.world.urchins[0] + V3(-250, 0, 60)); b.walk(g.world.urchins[0], 60, 2); CHECK(g.pl.hp == hp - 1);
+	g.pl.hp = 1; g.pl.invuln = 0; b.put(g.world.urchins[1] + V3(-250, 0, 60)); for (int i = 0; i < 100 && g.pl.hp == 1; i++) { b.steer(g.world.urchins[1]); b.tick(); } CHECK(g.pl.hp == 4 && len2D(g.pl.p - g.world.village) < 500);
+	b.put(g.world.crabs[0] + V3(0, 0, 260)); g.pl.p = g.crabs[0].p + V3(0, 0, 260); b.tick(40); CHECK(g.crabs[0].dead > 0);
+	for (int i = 0; i < 7; i++) g.boneGot[i] = true;
+	g.boneOut[7] = true; g.boss.s = Game::BossS::Dead; g.puppyGot[2] = true; b.put(g.world.arena); b.tick(20); CHECK(g.mode == Mode::Ending && g.wantsSave);
+	std::string s = g.save(); auto h = std::make_unique<Game>(); h->init(s); CHECK(h->save() == s && h->bonesCount() == 8 && h->puppyGot[2]); h->init("basura 1 2"); 
+	b.in = Input{}; b.in.start = true; b.tick(); CHECK(g.hud.paused); V3 p = g.pl.p; b.tick(30); CHECK(len(p - g.pl.p) < .01f); return true;
+}
+static bool caos(Bot& b) { // mandos aleatorios: nunca atraviesa el suelo, ni NaN, ni se escapa
+	Rng r(5); Game& g = b.g;
+	for (int k = 0; k < 60 * 60 * 8; k++) {
+		if (k % 11 == 0) { b.in.mx = r.range(-1, 1); b.in.my = r.range(-.6f, 1); b.in.jump = r.u() < .5f; b.in.spin = r.u() < .1f; b.in.crouch = r.u() < .15f; b.in.camYaw = r.range(-.03f, .03f); }
+		if (k % 3600 == 0) { V3 q = g.world.crabs[size_t(k / 3600) % g.world.crabs.size()]; g.pl.p = q + V3(0, 0, 400); }
+		g.step(k % 7 == 0 ? .05f : 1 / 60.f, b.in); V3 p = g.pl.p;
+		CHECK(std::isfinite(p.x + p.y + p.z + g.camPos.x + g.camPos.z)); CHECK(p.z >= g.world.height(p.x, p.y) - 2); CHECK(len2D(p) < 13500 && p.z < 8000); CHECK(g.pl.hp >= 1 && g.pl.hp <= 4);
+	}
+	return true;
+}
+static bool mallas(Bot& b) { // orientación hacia fuera y dog con normales válidas
+	auto chk = [](const Mesh& m) { size_t bad = 0; for (size_t i = 0; i < m.t.size(); i += 3) { const Vtx &p = m.v[size_t(m.t[i])], &q = m.v[size_t(m.t[i + 1])], &r = m.v[size_t(m.t[i + 2])]; if (dot(cross(q.p - p.p, r.p - p.p), p.n + q.n + r.n) < -1e-2f) bad++; } return float(bad) / float(m.t.size() / 3); };
+	for (size_t i = 0; i < b.g.world.meshes.size(); i++) if (b.g.world.meshes[i].mat != Mat::Foliage) { float f = chk(b.g.world.meshes[i]); if (f > .02f) { printf("   malla %zu mat %d: %.3f invertida\n", i, int(b.g.world.meshes[i].mat), f); CHECK(false); } }
+	for (size_t i = 0; i < b.g.library.size(); i++) if (i != LM_Ring) { float f = chk(b.g.library[i]); if (f > .03f) { printf("   biblioteca %zu: %.3f invertida\n", i, f); CHECK(false); } }
+	Synth s; std::vector<int16_t> a(44100 * 2); s.play(Sfx::Bone); s.render(a.data(), 44100); int peak = 0; for (int16_t v : a) peak = std::max(peak, std::abs(int(v))); CHECK(peak > 4000 && peak < 32000); return true;
+}
+
+int main(int argc, char** argv) {
+	struct T { const char* n; bool (*f)(Bot&); } ts[] = {{"camino", camino}, {"cumbre", cumbre}, {"cielo", cielo}, {"laguna", laguna}, {"ruinas", ruinas}, {"naufragio", naufragio}, {"cachorros", cachorros}, {"galletas", galletas}, {"jefe", jefe}, {"camara", camara}, {"partida", partida}, {"caos", caos}, {"mallas", mallas}};
+	int bad = 0, ran = 0;
+	for (T& t : ts) { if (argc > 1 && std::strcmp(argv[1], t.n)) continue; auto b = std::make_unique<Bot>(); bool ok = t.f(*b); printf("%s %s\n", ok ? "OK   " : "FALLA", t.n); bad += !ok; ran++; }
+	return bad || !ran;
+}

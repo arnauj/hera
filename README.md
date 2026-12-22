@@ -1,1 +1,58 @@
-# hera
+# Hera y la Isla de los Huesos
+
+Plataformas 3D para **Unreal Engine 5** en **Linux**. Hera, una foxterrier de pelo duro que camina sobre dos patas, recorre una isla volcánica para recuperar 8 huesos dorados y rescatar a 5 cachorros.
+
+![Aldea](Docs/aldea.png)
+
+| | |
+|---|---|
+| ![Hera](Docs/hera.png) | ![Rey Cangrejo](Docs/jefe.png) |
+| ![Islas del cielo](Docs/cielo.png) | ![Naufragio](Docs/naufragio.png) |
+
+> **Estado:** el núcleo del juego está probado, pero la capa de Unreal todavía no se ha compilado ni ejecutado con el motor real.
+
+*Las imágenes son renders de Blender con la geometría real del juego, no capturas de Unreal: allí se añaden Lumen, nubes volumétricas, oleaje y viento.*
+
+## Jugar
+
+1. Descarga Unreal Engine 5 para Linux en <https://www.unrealengine.com/linux> (requiere cuenta de Epic) y descomprímelo.
+2. Desde esta carpeta:
+
+```bash
+UE_ROOT=/ruta/a/UnrealEngine Scripts/jugar.sh
+```
+
+La primera vez compila el código, genera los materiales y compila sombreadores, así que tarda bastante. Para crear un ejecutable que no necesite Unreal: `UE_ROOT=... Scripts/empaquetar.sh` (queda en `Dist/`).
+
+Hace falta una GPU con Vulkan y SM6. Si va lento, prueba `Scripts/jugar.sh -windowed -ResX=1280 -ResY=720` o baja la calidad desde la consola (`º` o `~`): `sg.GlobalIlluminationQuality 1`, `sg.ShadowQuality 1`.
+
+## Controles
+
+| Acción | Teclado y ratón | Mando |
+|---|---|---|
+| Moverse / cámara | WASD / ratón | Sticks |
+| Saltar | Espacio | A |
+| Planear con las orejas | Espacio en el aire, mantenido | A en el aire |
+| Agacharse / pisotón en el aire | Ctrl o Mayús | RT o LT |
+| Cola tornado | Clic izquierdo o E | X |
+| Centrar cámara | R | LB |
+| Pausa (Q o Y para salir) | P, Esc o Intro | Start |
+
+**Combinaciones:** triple salto (tres saltos seguidos corriendo), voltereta atrás (agachada y quieta + salto), salto largo (agachada corriendo + salto), salto de pared y supersalto (salta justo después de un pisotón).
+
+## Qué toma de cada juego
+
+- **Super Mario 64:** repertorio de saltos, objetivos en cualquier orden y un volcán que se sube en espiral.
+- **Banjo-Kazooie:** galletas por toda la isla (50 dan un hueso), cachorros perdidos, una tortuga con pistas y un reto con botón y cuenta atrás.
+- **Astro Bot:** planeo que derriba lo que hay debajo, golpe giratorio, rescates y un jefe con patrones claros.
+
+El Rey Cangrejo despierta con 4 huesos. La partida se guarda sola en `Saved/hera_partida.txt`; bórralo para empezar de cero.
+
+## Código
+
+- `Source/Hera/Core/`: el juego entero en C++ sin dependencias (isla, físicas, enemigos, cámara, modelo y animación de Hera, sonido). Todo se genera por código: no hay modelos, texturas ni audios de terceros.
+- `Source/Hera/Unreal/`: la capa que lee los mandos, dibuja, suena y muestra el marcador.
+- `Scripts/generar_materiales.py`: crea los materiales en `Content/Materials`.
+- `Tests/probar.sh`: compila el núcleo **sin Unreal** y lanza bots que consiguen los huesos con los mismos mandos que una persona.
+
+Para retocar el tacto del salto, mira las constantes al principio de `Core/Game.cpp`; para mover cosas por la isla, `World::place()` en `Core/World.cpp`. Como la isla se crea al arrancar, no aparece en el editor hasta pulsar *Play*.

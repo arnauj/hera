@@ -1,0 +1,172 @@
+#include "Unreal/HeraHud.h"
+
+#include "Core/Game.h"
+
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Styling/CoreStyle.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SDPIScaler.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Text/STextBlock.h"
+
+namespace
+{
+	FText ToText(const std::string& S) { return FText::FromString(FString(UTF8_TO_TCHAR(S.c_str()))); }
+
+	const FSlateBrush* PanelBrush()
+	{
+		static const FSlateBrush* const Brush = new FSlateRoundedBoxBrush(FLinearColor(0.01f, 0.03f, 0.07f, 0.72f), 18.f);
+		return Brush;
+	}
+	const FSlateBrush* DotBrush()
+	{
+		static const FSlateBrush* const Brush = new FSlateRoundedBoxBrush(FLinearColor::White, 14.f);
+		return Brush;
+	}
+
+	TSharedRef<STextBlock> Label(int32 Size, const FLinearColor& Color, TFunction<FText()> Get, float WrapAt = 0.f)
+	{
+		return SNew(STextBlock)
+			.Font(FCoreStyle::GetDefaultFontStyle("Bold", Size))
+			.ColorAndOpacity(FSlateColor(Color))
+			.ShadowOffset(FVector2D(2.0, 2.0))
+			.ShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.7f))
+			.Justification(ETextJustify::Center)
+			.WrapTextAt(WrapAt)
+			.Text_Lambda([Get]() { return Get(); });
+	}
+
+	EVisibility Show(bool bVisible) { return bVisible ? EVisibility::HitTestInvisible : EVisibility::Collapsed; }
+
+	// Fila de puntos: vida de Hera o del jefe.
+	TSharedRef<SWidget> Dots(int32 Count, const FLinearColor& On, TFunction<int32()> Get)
+	{
+		TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+		for (int32 i = 0; i < Count; i++)
+		{
+			Row->AddSlot().AutoWidth().Padding(4.f, 0.f)
+			[
+				SNew(SBox).WidthOverride(28.f).HeightOverride(28.f)
+				[
+					SNew(SImage).Image(DotBrush()).ColorAndOpacity_Lambda([Get, i, On]() { return FSlateColor(i < Get() ? On : FLinearColor(0.08f, 0.08f, 0.1f, 0.8f)); })
+				]
+			];
+		}
+		return Row;
+	}
+}
+
+TSharedRef<SWidget> MakeHeraHud(const hera::Game* G)
+{
+	const FLinearColor White(1.f, 1.f, 1.f), Gold(1.f, 0.68f, 0.12f), Red(1.f, 0.12f, 0.12f), Pink(1.f, 0.5f, 0.62f), Cookie(0.95f, 0.62f, 0.3f), Cyan(0.3f, 0.85f, 1.f);
+
+	auto Playing = [G]() { return Show(!G->hud.title); };
+
+	return SNew(SDPIScaler)
+		.DPIScale_Lambda([]()
+		{
+			FVector2D Size(1920.0, 1080.0);
+			if (GEngine && GEngine->GameViewport)
+			{
+				GEngine->GameViewport->GetViewportSize(Size);
+			}
+			return FMath::Max(0.3f, static_cast<float>(Size.Y / 1080.0));
+		})
+		[
+			SNew(SOverlay)
+			.Visibility(EVisibility::HitTestInvisible)
+
+			// Vida
+			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(36.f)
+			[
+				SNew(SBorder).BorderImage(PanelBrush()).Padding(FMargin(16.f, 12.f)).Visibility_Lambda(Playing)
+				[
+					Dots(4, Red, [G]() { return G->hud.hp; })
+				]
+			]
+
+			// Coleccionables
+			+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(36.f)
+			[
+				SNew(SBorder).BorderImage(PanelBrush()).Padding(FMargin(20.f, 12.f)).Visibility_Lambda(Playing)
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
+					[ Label(24, Gold, [G]() { return FText::FromString(FString::Printf(TEXT("Huesos %d/8"), G->hud.bones)); }) ]
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
+					[ Label(20, Cookie, [G]() { return FText::FromString(FString::Printf(TEXT("Galletas %d/%d"), G->hud.biscuits, hera::Game::kGoalBiscuits)); }) ]
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
+					[ Label(20, Pink, [G]() { return FText::FromString(FString::Printf(TEXT("Cachorros %d/5"), G->hud.puppies)); }) ]
+				]
+			]
+
+			// Contrarreloj y vida del jefe
+			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(36.f)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				[
+					SNew(SBox).Visibility_Lambda([G]() { return Show(G->hud.timer > 0.f); })
+					[ Label(44, Cyan, [G]() { return FText::FromString(FString::Printf(TEXT("%.1f"), G->hud.timer)); }) ]
+				]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				[
+					SNew(SBorder).BorderImage(PanelBrush()).Padding(FMargin(18.f, 10.f)).Visibility_Lambda([G]() { return Show(G->hud.bossHp > 0); })
+					[
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+						[ Label(20, White, []() { return FText::FromString(TEXT("REY CANGREJO")); }) ]
+						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 6.f, 0.f, 0.f)
+						[ Dots(3, Pink, [G]() { return G->hud.bossHp; }) ]
+					]
+				]
+			]
+
+			// Rótulo grande
+			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(FMargin(80.f, 0.f, 80.f, 380.f))
+			[
+				SNew(SBox).Visibility_Lambda([G]() { return Show(!G->hud.title && !G->hud.banner.empty()); })
+				[ Label(52, Gold, [G]() { return ToText(G->hud.banner); }, 1500.f) ]
+			]
+
+			// Carteles y diálogos
+			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(FMargin(0.f, 0.f, 0.f, 70.f))
+			[
+				SNew(SBorder).BorderImage(PanelBrush()).Padding(FMargin(30.f, 18.f)).Visibility_Lambda([G]() { return Show(!G->hud.title && !G->hud.message.empty()); })
+				[
+					SNew(SBox)
+					[ Label(24, White, [G]() { return ToText(G->hud.message); }, 1100.f) ]
+				]
+			]
+
+			// Portada
+			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+			[
+				SNew(SVerticalBox).Visibility_Lambda([G]() { return Show(G->hud.title); })
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				[ Label(120, Gold, []() { return FText::FromString(TEXT("HERA")); }) ]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				[ Label(44, White, []() { return FText::FromString(TEXT("y la Isla de los Huesos")); }) ]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 90.f, 0.f, 0.f)
+				[ Label(28, White, []() { return FText::FromString(TEXT("Pulsa ESPACIO o A para empezar")); }) ]
+			]
+
+			// Pausa
+			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+			[
+				SNew(SBorder).BorderImage(PanelBrush()).Padding(FMargin(50.f, 36.f)).Visibility_Lambda([G]() { return Show(G->hud.paused); })
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+					[ Label(48, Gold, []() { return FText::FromString(TEXT("PAUSA")); }) ]
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 20.f, 0.f, 0.f)
+					[ Label(22, White, []() { return FText::FromString(TEXT("Espacio / A: saltar (otra vez en el aire y mantener: planear)\nCtrl / RT: agacharse, pisotón en el aire\nClic / E / X: cola tornado\nR / LB: centrar cámara\n\nP / Start: seguir        Q / Y: salir")); }) ]
+				]
+			]
+		];
+}
