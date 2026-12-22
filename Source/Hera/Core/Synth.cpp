@@ -6,10 +6,10 @@ namespace hera {
 namespace { float midi(int n) { return 440 * std::pow(2.f, float(n - 69) / 12); } }
 
 void Synth::note(float f0, float f1, float dur, float vol, int wave, float delay, float pan) {
-	if (v_.size() < 64) v_.push_back({f0, f1, dur, vol, 0, 0, wave, pan, delay});
+	if (v_.size() < 64) v_.push_back({f0, f1, dur, vol, 0, 0, wave, pan, delay, 0, 0});
 }
 
-// Ondas: 0 seno, 1 marimba, 2 ruido, 3 cuadrada suave, 4 bajo
+// Ondas: 0 seno, 1 marimba, 2 ruido, 3 cuadrada suave, 4 bajo, 5 ruido grave, 6 ruido en banda (la frecuencia es la del filtro)
 void Synth::play(Sfx s, float k) {
 	switch (s) {
 	case Sfx::Jump: note(330, 620, .16f, .22f * k, 3); break;
@@ -31,11 +31,32 @@ void Synth::play(Sfx s, float k) {
 	case Sfx::Puppy: for (int i = 0; i < 2; i++) note(620, 1150, .1f, .3f * k, 3, float(i) * .17f); break; // ¡guau, guau!
 	case Sfx::Pad: note(180, 1100, .4f, .3f * k, 0); break;
 	case Sfx::Boss: note(95, 45, .8f, .5f * k, 3); note(1, 1, .4f, .2f * k, 2); break;
+	case Sfx::Bite: note(150, 260, .13f, .22f * k, 3); note(2400, 1500, .035f, .9f * k, 6, .13f); note(330, 140, .06f, .4f * k, 0, .13f); break; // gruñido y chasquido
+	case Sfx::Dash: note(400, 2600, .32f, .5f * k, 6); note(220, 660, .22f, .12f * k, 3); break;
 	case Sfx::COUNT: break;
 	}
 }
 
-void Synth::step() { // semicorchea de un calipso; en el jefe pasa a menor y se acelera
+void Synth::step(Surf s, int foot, float k) {
+	// Cada pisada varía un poco de tono y volumen: repetir la misma cansa enseguida.
+	float r = rng_.range(.88f, 1.14f), v = k * rng_.range(.85f, 1.1f), p = foot % 2 ? .25f : -.25f;
+	auto n = [&](float f0, float f1, float dur, float vol, int wave, float delay = 0) { note(f0 * r, f1 * r, dur, vol * v, wave, delay, p); };
+	switch (s) {
+	case Surf::Sand: n(900, 420, .13f, 1.f, 5); n(2600, 1500, .09f, .2f, 6, .015f); break;                       // «fush» apagado
+	case Surf::Grass: n(3400, 2300, .06f, .42f, 6); n(4700, 3300, .08f, .3f, 6, .03f); n(110, 70, .05f, .16f, 0); break; // roce de briznas
+	case Surf::Dirt: n(420, 200, .08f, 1.1f, 5); n(105, 62, .07f, .36f, 0); break;                               // golpe seco
+	case Surf::Rock: n(1700, 1300, .035f, .6f, 6); n(250, 190, .05f, .3f, 0); break;
+	case Surf::Gravel: for (int i = 0; i < 4; i++) n(rng_.range(1200, 2900), 900, .03f, .5f, 6, float(i) * rng_.range(.012f, .02f)); n(90, 60, .05f, .22f, 0); break; // crujido
+	case Surf::Wood: n(196, 158, .11f, .42f, 0); n(437, 390, .06f, .2f, 0); n(1100, 700, .02f, .3f, 6); break;    // tabla hueca
+	case Surf::Stone: n(2700, 2200, .025f, .6f, 6); n(560, 500, .04f, .22f, 0); break;                          // baldosa
+	case Surf::Metal: n(910, 905, .24f, .13f, 0); n(2390, 2380, .17f, .08f, 0); n(3000, 2500, .02f, .4f, 6); break; // campanilleo
+	case Surf::Energy: n(660, 990, .13f, .16f, 0); n(1320, 1980, .1f, .07f, 0, .02f); break;
+	case Surf::Water: n(650, 1900, .16f, .5f, 6); n(280, 560, .09f, .18f, 0, .02f); break;                       // chapoteo
+	case Surf::COUNT: break;
+	}
+}
+
+void Synth::beat() { // semicorchea de un calipso; en el jefe pasa a menor y se acelera
 	const int chords[2][4] = {{60, 65, 67, 60}, {57, 53, 55, 52}};
 	const int lead[2][32] = {
 		{76, 0, 79, 0, 0, 76, 0, 72, 74, 0, 0, 77, 0, 81, 0, 0, 79, 0, 0, 83, 0, 79, 0, 74, 76, 0, 72, 0, 67, 0, 0, 0},
@@ -57,7 +78,7 @@ void Synth::render(int16_t* out, int n) {
 	const float dt = 1.f / kRate;
 	for (int i = 0; i < n; i++) {
 		beat_ -= dt;
-		if (beat_ <= 0) { beat_ += danger ? .105f : .134f; if (music) step(); }
+		if (beat_ <= 0) { beat_ += danger ? .105f : .134f; if (music) beat(); }
 		float l = 0, r = 0;
 		for (Voice& q : v_) {
 			if (q.delay > 0) { q.delay -= dt; continue; }
@@ -69,6 +90,10 @@ void Synth::render(int16_t* out, int n) {
 			case 1: w = std::sin(a) + .35f * std::sin(a * 4) * (1 - u) * (1 - u) * (1 - u); break;
 			case 2: w = rng_.u() * 2 - 1; break;
 			case 3: w = std::tanh(2.5f * std::sin(a)) * .7f; break;
+			case 5: case 6: { // filtro de estado variable
+				float g = 2 * std::sin(kPi * std::min(f, 7000.f) * dt);
+				q.lo += g * q.bd; q.bd += g * (rng_.u() * 2 - 1 - q.lo - q.bd * .7f); w = q.wave == 5 ? q.lo : q.bd; break;
+			}
 			default: w = std::sin(a) + .3f * std::sin(2 * a); break;
 			}
 			w *= env * q.vol; l += w * (1 - q.pan * .6f); r += w * (1 + q.pan * .6f); q.t += dt;

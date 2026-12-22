@@ -128,6 +128,7 @@ void AHeraPawn::BeginPlay()
 	DogMesh = MakeMesh(Game->dog.mesh, true);
 	ParticleMeshes.Add(MakeMesh(Game->partSolid, false, true));
 	ParticleMeshes.Add(MakeMesh(Game->partGlow, false, true));
+	ParticleMeshes.Add(MakeMesh(Game->trail, false, true));
 
 	Wave = NewObject<USoundWaveProcedural>(this);
 	Wave->SetSampleRate(hera::Synth::kRate);
@@ -274,7 +275,9 @@ void AHeraPawn::ReadInput(float DeltaSeconds, hera::Input& Out)
 
 	Out.jump = Down(EKeys::SpaceBar) || Down(EKeys::Gamepad_FaceButton_Bottom);
 	Out.spin = Down(EKeys::LeftMouseButton) || Down(EKeys::E) || Down(EKeys::Gamepad_FaceButton_Left);
-	Out.crouch = Down(EKeys::LeftControl) || Down(EKeys::LeftShift) || Down(EKeys::Gamepad_RightTrigger) || Down(EKeys::Gamepad_LeftTrigger);
+	Out.bite = Down(EKeys::RightMouseButton) || Down(EKeys::F) || Down(EKeys::Gamepad_FaceButton_Right);
+	Out.sprint = Down(EKeys::LeftShift) || Down(EKeys::Gamepad_RightTrigger);
+	Out.crouch = Down(EKeys::LeftControl) || Down(EKeys::C) || Down(EKeys::Gamepad_LeftTrigger);
 	Out.center = Down(EKeys::R) || Down(EKeys::Gamepad_LeftShoulder);
 	Out.start = Down(EKeys::P) || Down(EKeys::Escape) || Down(EKeys::Enter) || Down(EKeys::Gamepad_Special_Right);
 }
@@ -311,6 +314,7 @@ void AHeraPawn::SyncScene()
 	const FVector Eye = ToUE(Game->camPos);
 	const FVector Look = ToUE(Game->camLook);
 	Camera->SetWorldLocationAndRotation(Eye, (Look - Eye).Rotation());
+	Camera->SetFieldOfView(Game->fov);
 
 	for (int32 i = 0; i < InstanceMeshes.Num(); i++)
 	{
@@ -333,6 +337,7 @@ void AHeraPawn::SyncScene()
 
 	UpdateMesh(ParticleMeshes[0], Game->partSolid, true);
 	UpdateMesh(ParticleMeshes[1], Game->partGlow, true);
+	UpdateMesh(ParticleMeshes[2], Game->trail, true);
 }
 
 void AHeraPawn::FeedAudio()

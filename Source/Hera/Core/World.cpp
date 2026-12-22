@@ -44,8 +44,8 @@ V3 World::normal(float x, float y) const {
 	return norm({height(x - e, y) - height(x + e, y), height(x, y - e) - height(x, y + e), 2 * e});
 }
 
-int World::addBox(V3 c, V3 h, float yaw) { Solid s; s.c = c; s.h = h; s.yaw = yaw; solids.push_back(s); return int(solids.size()) - 1; }
-int World::addCyl(V3 b, float r, float hh) { Solid s; s.kind = Solid::Cyl; s.c = b + V3(0, 0, hh * .5f); s.h = {r, r, hh * .5f}; solids.push_back(s); return int(solids.size()) - 1; }
+int World::addBox(V3 c, V3 h, float yaw, Surf surf) { Solid s; s.surf = surf; s.c = c; s.h = h; s.yaw = yaw; solids.push_back(s); return int(solids.size()) - 1; }
+int World::addCyl(V3 b, float r, float hh, Surf surf) { Solid s; s.surf = surf; s.kind = Solid::Cyl; s.c = b + V3(0, 0, hh * .5f); s.h = {r, r, hh * .5f}; solids.push_back(s); return int(solids.size()) - 1; }
 
 void World::build() {
 	const int steps = 260;
@@ -58,6 +58,27 @@ void World::build() {
 	meshTerrain(); meshWater(); place(); scatter();
 }
 
+World::Cover World::cover(V3 p, V3 n) const {
+	Cover k; float rv = len2D(p - kVolcano), pd = 1e9f;
+	k.var = fbm(p * .0016f, 3); k.fine = noise(p * .011f);
+	k.lava = smooth(3500, 2300, rv + k.var * 900);
+	k.dry = smooth(95, 175, p.z + 60 * k.var + 14 * k.fine);
+	k.flat = smooth(.66f, .84f, n.z);
+	if (rv < 4600) for (const V3& q : path) pd = std::min(pd, len2D(p - q));
+	k.trail = smooth(260, 150, pd + 40 * k.fine) * .85f;
+	k.plaza = smooth(560, 380, len2D(p - kVillage) + 90 * k.fine) * .8f;
+	return k;
+}
+
+Surf World::surface(float x, float y) const {
+	V3 p = ground(x, y); if (p.z < 3) return Surf::Water; // orilla
+	Cover k = cover(p, normal(x, y));
+	if (std::max(k.trail, k.plaza) > .4f) return Surf::Dirt;
+	if (k.flat < .5f) return Surf::Rock;
+	if (k.dry < .5f) return Surf::Sand;
+	return k.lava > .5f ? Surf::Gravel : Surf::Grass;
+}
+
 void World::meshTerrain() {
 	const int C = 40;
 	for (int cj = 0; cj < N; cj += C) for (int ci = 0; ci < N; ci += C) {
@@ -65,16 +86,10 @@ void World::meshTerrain() {
 		for (int j = 0; j <= C; j++) for (int i = 0; i <= C; i++) {
 			float x = float(ci + i) * kCell - kHalf, y = float(cj + j) * kCell - kHalf, h = at(ci + i, cj + j);
 			V3 p(x, y, h), n = normal(x, y);
-			float var = fbm(p * .0016f, 3), fine = noise(p * .011f);
-			Col c = mix(kGrass, kGrassHi, clampf(.45f + var * 1.3f + fine * .2f, 0, 1));
-			float rv = len2D(p - kVolcano), pd = 1e9f;
 			// Los mismos pesos gobiernan el color y las texturas a ambos lados de cada parche.
-			float lava = smooth(3500, 2300, rv + var * 900);
-			float dry = smooth(95, 175, h + 60 * var + 14 * fine);
-			float flat = smooth(.66f, .84f, n.z);
-			if (rv < 4600) for (const V3& q : path) pd = std::min(pd, len2D(p - q));
-			float trail = smooth(260, 150, pd + 40 * fine) * .85f;
-			float plaza = smooth(560, 380, len2D(p - kVillage) + 90 * fine) * .8f;
+			const Cover k = cover(p, n);
+			const float var = k.var, fine = k.fine, lava = k.lava, dry = k.dry, flat = k.flat, trail = k.trail, plaza = k.plaza, rv = len2D(p - kVolcano);
+			Col c = mix(kGrass, kGrassHi, clampf(.45f + var * 1.3f + fine * .2f, 0, 1));
 			c = mix(kSand, mix(c, kLavaRock, lava), dry);
 			c = mix(rv < 3700 ? kLavaRock : kRock, c, flat);
 			c = mix(mix(c, kPath, trail), kPath, plaza);
@@ -109,19 +124,19 @@ void World::place() {
 	turf.mat = Mat::Ground; turf.surface = layer::Grass;
 	leaf.surface = layer::Sail;
 	glow.surface = layer::Lava;
-	auto solidBox = [&](Mesh& target, V3 c, V3 h, float yaw, Col col, float bev = 6) { target.box(c, h, rotZ(yaw), col, bev); return addBox(c, h, yaw); };
+	auto solidBox = [&](Mesh& target, V3 c, V3 h, float yaw, Col col, float bev = 6) { target.box(c, h, rotZ(yaw), col, bev); return addBox(c, h, yaw, &target == &wood ? Surf::Wood : Surf::Stone); };
 	auto stack = [&](V3 b, float r, float hh, Col col) { // columna de roca con cima plana
 		prop.cyl(b - V3(0, 0, 150), b + V3(0, 0, hh - 22), r * 1.05f, r * .97f, 18, col);
 		turf.cyl(b + V3(0, 0, hh - 22), b + V3(0, 0, hh), r * 1.02f, r, 18, shade(kGrassHi, .9f));
 		for (int i = 0; i < 6; i++) { float a = float(i) * 1.05f + b.x; prop.ball(b + V3(std::cos(a) * r * .8f, std::sin(a) * r * .8f, hh * .2f + 20 * float(i % 3)), {r * .4f, r * .4f, r * .5f}, 12, shade(col, .9f), .25f, a); }
-		return addCyl(b - V3(0, 0, 150), r, hh + 150);
+		return addCyl(b - V3(0, 0, 150), r, hh + 150, Surf::Grass);
 	};
 	auto skyIsle = [&](V3 top, float r) { // isla flotante
 		turf.cyl(top - V3(0, 0, 40), top, r * .98f, r, 26, kGrassHi);
 		prop.ball(top - V3(0, 0, 40), {r * .92f, r * .92f, r * .8f}, 22, kRock, .22f, top.x * .01f);
 		// Media bola superior oculta bajo el césped: se recorta aplastándola
 		for (Vtx& q : prop.v) if (len2D(q.p - top) < r * 1.2f && q.p.z > top.z - 12 && q.p.z < top.z + r && q.c.g < .3f) q.p.z = top.z - 12;
-		return addCyl(top - V3(0, 0, 55), r, 55);
+		return addCyl(top - V3(0, 0, 55), r, 55, Surf::Grass);
 	};
 	auto trail = [&](V3 a, V3 b, int n, float up) { for (int i = 0; i < n; i++) { V3 p = lerp(a, b, n > 1 ? float(i) / float(n - 1) : 0); biscuits.push_back(ground(p.x, p.y, up)); } };
 	auto sign = [&](float x, float y, const char* t, float r = 330) {
@@ -133,14 +148,15 @@ void World::place() {
 	spawn = ground(-7300, 0); village = ground(kVillage.x, kVillage.y); turtle = ground(-3500, 420); arena = {kVolcano.x, kVolcano.y, height(kVolcano.x, kVolcano.y)};
 	trail({-6800, 0, 0}, {-4500, 0, 0}, 8, 45);
 	sign(-6700, 230, "Mueve con WASD o el stick. ESPACIO/A salta: mantén para llegar más alto. Encadena tres saltos corriendo para el TRIPLE SALTO.");
+	sign(-6000, -250, "Mantén MAYÚS/RT para ESPRINTAR a cuatro patas. Salta en plena carrera y llegarás mucho más lejos.");
 	sign(-5200, 260, "En el aire, pulsa y MANTÉN salto otra vez: tus orejas-hélice te sostienen y su viento derriba a quien esté debajo.");
-	sign(-4250, -250, "Clic izquierdo/X: COLA TORNADO. Ctrl/RT en el aire: PISOTÓN; salta justo al caer y rebotarás altísimo.");
+	sign(-4250, -250, "Clic izquierdo/X: COLA TORNADO. Clic derecho/B: MORDISCO. Ctrl/LT en el aire: PISOTÓN; salta justo al caer y rebotarás altísimo.");
 
 	// --- Aldea: caseta, altar y tortuga ---
 	V3 hut = village + V3(500, -650, 0);
 	solidBox(wood, hut + V3(0, 0, 130), {190, 160, 130}, .5f, {.75f, .16f, .1f});
 	for (float s : {-1.f, 1.f}) wood.box(hut + rotZ(.5f).rot({0, s * 105, 320}), {215, 135, 10}, rotZ(.5f) * rotX(-s * .72f), {.16f, .25f, .5f}, 4);
-	addBox(hut + V3(0, 0, 330), {190, 60, 70}, .5f);
+	addBox(hut + V3(0, 0, 330), {190, 60, 70}, .5f, Surf::Wood);
 	wood.cyl(hut + rotZ(.5f).rot({-186, 0, 110}), hut + rotZ(.5f).rot({-194, 0, 110}), 85, 85, 24, {.02f, .015f, .012f});
 	wood.box(hut + rotZ(.5f).rot({-194, 0, 225}), {4, 62, 17}, rotZ(.5f), {.9f, .85f, .7f}, 3);
 	for (int i = 0; i < 8; i++) { // altar de los huesos
@@ -171,7 +187,7 @@ void World::place() {
 	float sz = pd.z + 1050; V3 s0(-2300, 3050, sz), s1(-1500, 3500, sz + 170), s2(-300, 3150, sz + 330), s3(300, 2300, sz + 560);
 	skyIsle(s0, 290); skyIsle(s1, 210); skyIsle(s2, 230); skyIsle(s3, 330);
 	V3 side = s0 + V3(-820, 250, 130); skyIsle(side, 170); puppies.push_back(side);
-	movers.push_back({s1 + V3(330, -40, 40), s2 + V3(-340, 60, 40), 6, {95, 95, 14}, addBox({}, {95, 95, 14})});
+	movers.push_back({s1 + V3(330, -40, 40), s2 + V3(-340, 60, 40), 6, {95, 95, 14}, addBox({}, {95, 95, 14}, 0, Surf::Wood)});
 	V3 st = s2 + V3(170, -430, 200); skyIsle(st, 120);
 	bones[1] = s3 + V3(60, -60, 80);
 	for (V3 c : {s0, s1, s2}) for (int i = 0; i < 3; i++) biscuits.push_back(c + V3(std::cos(float(i) * 2.1f) * 110, std::sin(float(i) * 2.1f) * 110, 45));
@@ -183,7 +199,7 @@ void World::place() {
 	bones[4] = mid + V3(0, 0, 640);
 	V3 tp[6] = {{450, 4330, 0}, {150, 4720, 0}, {420, 5100, 0}, {860, 5320, 0}, {1010, 5760, 0}, {820, 6120, 0}};
 	float bz = std::max(button.z, 60.f);
-	for (int i = 0; i < 6; i++) { float z = lerpf(bz + 20, 470, float(i) / 5); int k = addBox({tp[i].x, tp[i].y, z}, {100, 100, 12}); solids[size_t(k)].on = false; timed.push_back(k); }
+	for (int i = 0; i < 6; i++) { float z = lerpf(bz + 20, 470, float(i) / 5); int k = addBox({tp[i].x, tp[i].y, z}, {100, 100, 12}, 0, Surf::Energy); solids[size_t(k)].on = false; timed.push_back(k); }
 	trail({-1900, 1500, 0}, {300, 3700, 0}, 7, 45);
 
 	// --- Naufragio (hueso 6) ---
@@ -197,10 +213,10 @@ void World::place() {
 		solidBox(wood, ship + V3(0, 0, 60), {560, 170, 180}, 0, shade(kWood, .85f)); shipDeck = ship + V3(0, 0, 240);
 		for (int i = 0; i < 18; i++) wood.box(ship + V3(-535 + float(i) * 63, 0, 242), {28, 172, 3}, Quat(), i % 2 ? kWoodHi : shade(kWoodHi, .85f), 1);
 		solidBox(wood, ship + V3(-430, 0, 330), {130, 165, 95}, 0, kWoodHi);
-		wood.cyl(ship + V3(150, 0, 240), ship + V3(150, 0, 1120), 26, 18, 12, kWood); addCyl(ship + V3(150, 0, 240), 26, 880);
+		wood.cyl(ship + V3(150, 0, 240), ship + V3(150, 0, 1120), 26, 18, 12, kWood); addCyl(ship + V3(150, 0, 240), 26, 880, Surf::Wood);
 		solidBox(wood, ship + V3(-60, 90, 520), {90, 70, 12}, 0, kWoodHi); solidBox(wood, ship + V3(200, 170, 660), {90, 80, 12}, 0, kWoodHi);
 		solidBox(wood, ship + V3(330, -90, 800), {80, 80, 12}, 0, kWoodHi);
-		wood.cyl(ship + V3(150, 0, 925), ship + V3(150, 0, 945), 120, 130, 18, kWoodHi); addCyl(ship + V3(150, 0, 915), 128, 30);
+		wood.cyl(ship + V3(150, 0, 925), ship + V3(150, 0, 945), 120, 130, 18, kWoodHi); addCyl(ship + V3(150, 0, 915), 128, 30, Surf::Wood);
 		for (int i = 0; i < 9; i++) { V3 a = ship + V3(60 - float(i) * 34, 0, 900 - 12 * std::sin(float(i) * .7f)), b = a + V3(-34, 0, 0); // vela rasgada
 			float hh = 330 - 55 * float((i * 7) % 4); V3 d(0, 40 * std::sin(float(i) * .8f), -hh); leaf.quad(a, b, b + d, a + d, {.8f, .74f, .6f}); leaf.quad(a, a + d, b + d, b, {.8f, .74f, .6f}); }
 	}
@@ -268,7 +284,7 @@ void World::scatter() {
 					if (sd > 0) lf.tri(a0, a1, tip, cc, t * .5f, t * .5f, t); else lf.tri(a1, a0, tip, cc, t * .5f, t * .5f, t); }
 			}
 		}
-		addCyl(g - V3(0, 0, 20), 24, hh * .55f);
+		addCyl(g - V3(0, 0, 20), 24, hh * .55f, Surf::Wood);
 	};
 	int made = 0;
 	for (int i = 0; i < 9000 && made < 150; i++) {

@@ -7,13 +7,13 @@ namespace {
 const V3 kPivot[B_COUNT] = {
 	{0, 0, 42}, {0, 0, 56}, {1, 0, 80}, {-1, -11, 107}, {-1, 11, 107},
 	{0, -13, 72}, {0, -25, 60}, {0, 13, 72}, {0, 25, 60},
-	{0, -7, 38}, {0, -8, 21}, {0, 7, 38}, {0, 8, 21}, {-11, 0, 46}};
-const int kParent[B_COUNT] = {-1, B_HIPS, B_CHEST, B_HEAD, B_HEAD, B_CHEST, B_ARML, B_CHEST, B_ARMR, B_HIPS, B_LEGL, B_HIPS, B_LEGR, B_HIPS};
+	{0, -7, 38}, {0, -8, 21}, {0, 7, 38}, {0, 8, 21}, {-11, 0, 46}, {13, 0, 93}};
+const int kParent[B_COUNT] = {-1, B_HIPS, B_CHEST, B_HEAD, B_HEAD, B_CHEST, B_ARML, B_CHEST, B_ARMR, B_HIPS, B_LEGL, B_HIPS, B_LEGR, B_HIPS, B_HEAD};
 
 const Col kWhite{.86f, .82f, .74f}, kBlack{.022f, .02f, .02f}, kTan{.46f, .19f, .055f}, kRed{.72f, .03f, .025f}, kCream{.8f, .68f, .52f};
 
 // Cabeza agrandada: se lee mejor de lejos y da carácter.
-float scaleOf(int b) { return b == B_HEAD || b == B_EARL || b == B_EARR ? 1.24f : 1.f; }
+float scaleOf(int b) { return b == B_HEAD || b == B_EARL || b == B_EARR || b == B_JAW ? 1.24f : 1.f; }
 float dogWave(float x) { return std::sin(x); }
 }
 
@@ -27,9 +27,8 @@ void Dog::build() {
 	// Cabeza: cráneo plano y hocico largo y rectangular, con barba y cejas de fox terrier de pelo duro
 	p.push_back(blob({2, 0, 100}, {15, 13.5f, 13}, kTan, B_HEAD, 6));
 	p.push_back(limb({10, 0, 97}, {31, 0, 95}, 9.2f, 7.2f, kTan, B_HEAD, 6));
-	p.push_back(limb({17, -3.5f, 91}, {31, -3, 89}, 6, 6, kCream, B_HEAD, 4));
-	p.push_back(limb({17, 3.5f, 91}, {31, 3, 89}, 6, 6, kCream, B_HEAD, 4));
-	p.push_back(limb({28, 0, 87}, {30, 0, 80}, 5.5f, 2.2f, kCream, B_HEAD, 4)); // barba
+	// La mandíbula es una pieza aparte para que la boca se abra de verdad.
+	std::vector<Prim> jaw{limb({15, -3.5f, 91}, {31, -3, 89}, 6, 6, kCream, B_JAW, 4), limb({15, 3.5f, 91}, {31, 3, 89}, 6, 6, kCream, B_JAW, 4), limb({28, 0, 87}, {30, 0, 80}, 5.5f, 2.2f, kCream, B_JAW, 4)};
 	for (float s : {-1.f, 1.f}) {
 		p.push_back(limb({13.5f, s * 5, 111}, {16, s * 9.5f, 109}, 2.6f, 1.7f, kTan, B_HEAD, 2)); // ceja
 		int ear = s < 0 ? B_EARL : B_EARR; // oreja en V, doblada hacia delante
@@ -78,6 +77,8 @@ void Dog::build() {
 	};
 	skin_.clear();
 	for (const Vtx& q : bind_.v) skin_.push_back(weigh(q.p));
+	bind_.add(sculpt(jaw, 1.35f, paint, .55f), Xf{});
+	while (skin_.size() < bind_.v.size()) skin_.push_back(Skin{{B_JAW, 0, 0, 0}, {1, 0, 0, 0}});
 
 	// Pelo duro: mechones cortos por toda la superficie.
 	size_t base = bind_.v.size();
@@ -86,6 +87,8 @@ void Dog::build() {
 		size_t k = std::min(base - 1, size_t(r.u() * float(base)));
 		Vtx q = bind_.v[k];
 		if (q.p.x > 9 && q.p.z > 98 && q.p.z < 107 && std::fabs(q.p.y) > 3) continue; // ojos despejados
+		const bool inJaw = skin_[k].b[0] == B_JAW;
+		if (q.p.x > 14 && (inJaw ? q.p.z > 93.5f && q.n.z > .2f : q.p.z < 91.5f && q.n.z < -.2f)) continue; // interior de la boca
 		bool beard = q.p.x > 15 && q.p.z < 93 && q.p.z > 76;
 		float L = beard ? r.range(3.5f, 6.5f) : r.range(2.f, 3.8f);
 		V3 grow = q.p.z > 84 ? V3(beard ? .35f : -.4f, 0, -.8f) : V3(-.2f, 0, -1);
@@ -112,7 +115,12 @@ void Dog::build() {
 		face.ball({16.6f, s * 7.2f, 102.8f}, {1.3f, 2.1f, 2.8f}, 12, {.004f, .004f, .005f});
 		face.ball({17.4f, s * 7.2f - .9f, 104.2f}, {.5f, .8f, .8f}, 8, {1, 1, 1});
 	}
+	// Con la boca cerrada, los dientes quedan dentro de la mandíbula y la lengua dentro del hocico.
+	face.ball({24, 0, 89.3f}, {11, 5.5f, 3.2f}, 14, {.2f, .012f, .015f}); // paladar
+	for (float q : {-1.f, 1.f}) { face.cyl({32, q * 4.2f, 90}, {32.5f, q * 4.2f, 81.8f}, 1.9f, .2f, 8, {.95f, .93f, .85f}); for (int i = 0; i < 3; i++) face.cyl({27 - float(i) * 3.5f, q * 5.2f, 90}, {27 - float(i) * 3.5f, q * 5.2f, 84.6f}, 1.5f, .2f, 7, {.95f, .93f, .85f}); }
 	rigid(face, B_HEAD);
+	Mesh mouth; mouth.surface = layer::Face; mouth.ball({25, 0, 94.2f}, {10, 4.2f, 1.9f}, 14, {.75f, .16f, .2f}); // lengua
+	rigid(mouth, B_JAW);
 	Mesh scarf; scarf.surface = layer::Scarf; // pañuelo rojo de exploradora
 	for (int i = 0; i < 22; i++) {
 		auto P = [](int k, float r1, float z) { float a = 2 * kPi * float(k) / 22; return V3(1.5f + std::cos(a) * r1, std::sin(a) * r1, z + std::cos(a) * -1.5f); };
@@ -146,6 +154,7 @@ Pose Dog::makePose(const PoseIn& in) {
 	};
 	float wag = dogWave(T * 11) * .45f;
 	o.q[B_TAIL] = rotX(wag);
+	float mouth = in.jaw;
 	switch (in.anim) {
 	case Anim::Idle: {
 		float b = dogWave(T * 2.4f);
@@ -194,7 +203,30 @@ Pose Dog::makePose(const PoseIn& in) {
 		break;
 	}
 	case Anim::Crouch: arms(.6f, .6f, .25f, 1.1f); legs(1.15f, 1.15f, 1.9f, 1.9f); o.q[B_HIPS] = rotY(.35f); o.q[B_HEAD] = rotY(-.4f); o.root.z = -13; break;
+	case Anim::Sprint: { // galope: el cuerpo se tumba y los brazos hacen de patas delanteras
+		auto sw = [&](int foot) { return std::sin(in.phase - kGallopFalls[foot] + kPi * .5f); }; // 1 = pata adelantada, toca suelo
+		auto fold = [&](int foot) { return std::max(0.f, std::cos(in.phase - kGallopFalls[foot] + kPi * .5f)); }; // recogida mientras avanza
+		float flex = std::sin(in.phase), P = 1.32f + .1f * flex; // el lomo se arquea y se estira
+		o.q[B_HIPS] = rotY(P); o.q[B_CHEST] = rotY(-.14f * flex) * rotZ(-in.lean * .8f);
+		o.q[B_HEAD] = rotY(-1.2f - .06f * flex);
+		legs(P + .15f + sw(0) * .8f, P + .15f + sw(1) * .8f, .35f + fold(0) * 1.2f, .35f + fold(1) * 1.2f);
+		o.q[B_ARML] = rotY(-(P + sw(2) * .8f)) * rotX(.6f); o.q[B_ARMR] = rotY(-(P + sw(3) * .8f)) * rotX(-.6f);
+		o.q[B_FOREL] = rotY(fold(2) * 1.1f); o.q[B_FORER] = rotY(fold(3) * 1.1f);
+		o.q[B_TAIL] = rotY(-1.f) * rotX(wag * .5f);
+		o.q[B_EARL] = o.q[B_EARR] = rotY(-.7f + .15f * std::sin(in.phase * 2)); // orejas al viento
+		o.root = {-14, 0, -6 + 5 * std::fabs(std::cos(in.phase))};
+		mouth = std::max(mouth, .16f);
+		break;
 	}
+	case Anim::Bite: {
+		float k = smooth(0, .1f, t) * (1 - smooth(kBiteSnap + .06f, kBiteTime, t));
+		arms(-.9f * k, -.9f * k, .1f, .5f); legs(.7f * k, -.6f * k, .5f * k, .4f * k);
+		o.q[B_HIPS] = rotY(.6f * k); o.q[B_HEAD] = rotY(t < kBiteSnap ? -.85f * k : -.35f * k); o.root = {6 * k, 0, -5 * k};
+		break;
+	}
+	}
+	if (in.anim == Anim::Victory || in.anim == Anim::Hurt || in.anim == Anim::Hover) mouth = std::max(mouth, .3f);
+	o.q[B_JAW] = rotY(mouth);
 	return o;
 }
 

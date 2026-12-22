@@ -6,6 +6,10 @@ Plataformas 3D para **Unreal Engine 5** en **Linux**. Hera, una foxterrier de pe
 
 *Vista previa en Blender con las mallas del juego y las texturas nuevas. La iluminación y los materiales son aproximados.*
 
+| Esprint a cuatro patas | Mordisco |
+|---|---|
+| ![Esprint](Docs/esprint.png) | ![Mordisco](Docs/mordisco.png) |
+
 <details>
 <summary>Renders anteriores de la isla</summary>
 
@@ -59,12 +63,16 @@ Para recrear los PNG originales, ejecuta `python3 Scripts/generar_texturas.py` c
 | Moverse / cámara | WASD / ratón | Sticks |
 | Saltar | Espacio | A |
 | Planear con las orejas | Espacio en el aire, mantenido | A en el aire |
-| Agacharse / pisotón en el aire | Ctrl o Mayús | RT o LT |
+| Esprintar a cuatro patas | Mayús, mantenido | RT |
+| Agacharse / pisotón en el aire | Ctrl o C | LT |
 | Cola tornado | Clic izquierdo o E | X |
+| Morder | Clic derecho o F | B |
 | Centrar cámara | R | LB |
 | Pausa (Q o Y para salir) | P, Esc o Intro | Start |
 
-**Combinaciones:** triple salto (tres saltos seguidos corriendo), voltereta atrás (agachada y quieta + salto), salto largo (agachada corriendo + salto), salto de pared y supersalto (salta justo después de un pisotón).
+**Combinaciones:** triple salto (tres saltos seguidos corriendo), voltereta atrás (agachada y quieta + salto), salto largo (agachada corriendo + salto), salto de pared y supersalto (salta justo después de un pisotón). Al saltar esprintando se conserva el impulso.
+
+Cada pata suena al tocar el suelo, con un sonido distinto en arena, hierba, tierra, roca, grava volcánica, madera, piedra, metal, plataformas de luz y agua.
 
 ## Qué toma de cada juego
 

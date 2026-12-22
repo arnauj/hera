@@ -165,7 +165,7 @@ TSharedRef<SWidget> MakeHeraHud(const hera::Game* G)
 					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
 					[ Label(48, Gold, []() { return FText::FromString(TEXT("PAUSA")); }) ]
 					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 20.f, 0.f, 0.f)
-					[ Label(22, White, []() { return FText::FromString(TEXT("Espacio / A: saltar (otra vez en el aire y mantener: planear)\nCtrl / RT: agacharse, pisotón en el aire\nClic / E / X: cola tornado\nR / LB: centrar cámara\n\nP / Start: seguir        Q / Y: salir")); }) ]
+					[ Label(22, White, []() { return FText::FromString(TEXT("Espacio / A: saltar (otra vez en el aire y mantener: planear)\nMayús / RT: esprintar a cuatro patas\nCtrl / LT: agacharse, pisotón en el aire\nClic izq. / E / X: cola tornado\nClic der. / F / B: morder\nR / LB: centrar cámara\n\nP / Start: seguir        Q / Y: salir")); }) ]
 				]
 			]
 		];

@@ -10,7 +10,7 @@ namespace hera {
 struct Input {
 	float mx = 0, my = 0;             // movimiento relativo a la cámara (my: adelante)
 	float camYaw = 0, camPitch = 0;   // radianes a girar en este fotograma
-	bool jump = false, crouch = false, spin = false, start = false, center = false; // botones mantenidos
+	bool jump = false, crouch = false, spin = false, sprint = false, bite = false, start = false, center = false; // botones mantenidos
 };
 
 struct Instance { int mesh = 0; V3 p; Quat q; V3 s{1, 1, 1}; bool visible = true; };
@@ -28,10 +28,10 @@ enum LibMesh { LM_Biscuit, LM_Bone, LM_Crab, LM_Boss, LM_Urchin, LM_Heart, LM_Pu
 struct Player {
 	V3 p, v; float yaw = 0;
 	int hp = 4;
-	bool grounded = false, swimming = false, hovering = false, pounding = false, longJump = false;
+	bool grounded = false, swimming = false, hovering = false, pounding = false, longJump = false, sprinting = false;
 	int ground = -1;                  // sólido bajo los pies; -1 = terreno
 	V3 wallN; float wallT = 0;        // último contacto con pared
-	float coyote = 0, buffer = 0, hover = 0, spinT = 0, spinCd = 0, invuln = 0, chainT = 0, poundStun = 0, poundBoost = 0, noCtrl = 0, celebrate = 0;
+	float coyote = 0, buffer = 0, hover = 0, spinT = 0, spinCd = 0, invuln = 0, chainT = 0, poundStun = 0, poundBoost = 0, biteT = 0, biteCd = 0, noCtrl = 0, celebrate = 0;
 	int chain = 0;
 	Anim anim = Anim::Idle; float animT = 0, phase = 0, lean = 0;
 	bool jumpHeld = false;            // el salto actual se puede acortar al soltar
@@ -41,7 +41,7 @@ struct Player {
 class Game {
 public:
 	static constexpr float kR = 32, kH = 112;
-	static constexpr int kBones = 8, kPuppies = 5, kGoalBiscuits = 50, kMaxParts = 260, kBossBones = 4;
+	static constexpr int kBones = 8, kPuppies = 5, kGoalBiscuits = 50, kMaxParts = 260, kTrail = 32, kBossBones = 4;
 
 	void init(const std::string& save = "");
 	void step(float dt, const Input& in); // dt cualquiera: se subdivide internamente
@@ -51,7 +51,10 @@ public:
 	Mode mode = Mode::Title;
 	std::vector<Mesh> library;        // una malla por LibMesh
 	std::vector<Instance> instances;
-	Mesh partSolid, partGlow;         // partículas (topología constante)
+	Mesh partSolid, partGlow, trail;  // partículas y estela del esprint (topología constante)
+	float fov = 74;                   // grados; se abre al esprintar
+	int steps = 0; Surf stepSurf = Surf::Sand; // última pisada, para las pruebas
+	Surf footing() const;             // qué hay bajo las patas
 	V3 camPos, camLook; float camYaw = 0, camPitch = .28f;
 	bool boneGot[kBones] = {}, boneOut[kBones] = {}, puppyGot[kPuppies] = {};
 	bool headless = false;            // pruebas: no deforma la malla de Hera
@@ -67,8 +70,12 @@ public:
 private:
 	struct Part { V3 p, v; float life = 0, max = 1, size = 5, grav = 0; Col c; };
 	struct Heart { V3 p; float vz; float life; };
-	void tick(float dt, const Input& in, bool jumpEdge, bool spinEdge, bool crouchEdge);
-	void movePlayer(float dt, const Input& in, bool jumpEdge, bool spinEdge, bool crouchEdge);
+	void tick(float dt, const Input& in, bool jumpEdge, bool spinEdge, bool crouchEdge, bool biteEdge);
+	void movePlayer(float dt, const Input& in, bool jumpEdge, bool spinEdge, bool crouchEdge, bool biteEdge);
+	bool biting(V3 enemy, float reach) const;
+	void bite();
+	void footstep(int foot, float vol);
+	void updateTrail(float dt);
 	void collide(bool wasGrounded);
 	void land(float impact);
 	void hurt(V3 from);
@@ -90,10 +97,12 @@ private:
 	std::vector<float> urchinDead_;
 	std::vector<Heart> hearts_;
 	std::vector<Part> parts_[2];
+	struct Mark { V3 p, side; float age; };
+	std::vector<Mark> marks_;         // del más reciente al más antiguo
 	size_t partN_[2] = {0, 0};
 	std::string msg_, ban_; float msgT_ = 0, banT_ = 0;
 	float time_ = 0, endT_ = 0, camIdle_ = 0, tickT_ = 0, camZ_ = 0;
-	bool prevJump_ = false, prevSpin_ = false, prevCrouch_ = false, prevStart_ = false, stomped_ = false;
+	bool prevJump_ = false, prevSpin_ = false, prevCrouch_ = false, prevStart_ = false, prevBite_ = false, stomped_ = false;
 	Rng rng_{2024};
 };
 

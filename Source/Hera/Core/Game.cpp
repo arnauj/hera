@@ -7,11 +7,11 @@ namespace hera {
 
 namespace {
 // Tacto del salto: subir rápido, caer más rápido (cm y s).
-constexpr float kRun = 820, kAccel = 5200, kAirAccel = 2300, kGrav = 2200, kFallGrav = 2900, kMaxFall = 2100;
+constexpr float kRun = 820, kSprint = 1360, kAccel = 5200, kAirAccel = 2300, kGrav = 2200, kFallGrav = 2900, kMaxFall = 2100;
 constexpr float kJump[3] = {890, 1030, 1330};
 constexpr float kBackflip = 1360, kLongUp = 780, kLongFwd = 1320, kKickUp = 1010, kKickOut = 620, kPoundJump = 1480, kPadUp = 2450;
 constexpr float kHoverTime = 1.15f, kWalkable = .68f, kStep = 32, kTimed = 16;
-constexpr float kCrabR = 48;
+constexpr float kCrabR = 48, kTrailLife = .38f;
 const Col kDust{.75f, .66f, .5f}, kSpark{1, .7f, .15f}, kFoam{.8f, .92f, 1};
 const char* const kBoneNames[Game::kBones] = {"Cumbre del volcán", "Islas del cielo", "La manada reunida", "Galletera mayor", "Carrera en la laguna", "Paredes gemelas", "Vigía del naufragio", "El Rey Cangrejo"};
 V3 fwd(float yaw) { return {std::cos(yaw), std::sin(yaw), 0}; }
@@ -44,8 +44,11 @@ void Game::init(const std::string& s) {
 		for (Vtx& v : m.v) v.surface = g ? layer::Spark : layer::Biscuit;
 		for (int i = 0; i < kMaxParts; i++) { int o = i * 6; for (int q : {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5}) m.t.push_back(o + q); }
 	}
+	trail.mat = Mat::Glow; trail.v.assign(size_t(3 * 2 * 2 * kTrail), Vtx{}); // 3 cintas de dos caras
+	for (Vtx& v : trail.v) v.surface = layer::Spark;
+	for (int k = 0; k < 3; k++) for (int i = 0; i + 1 < kTrail; i++) { int o = (k * kTrail + i) * 4; trail.t.insert(trail.t.end(), {o, o + 1, o + 4, o + 1, o + 5, o + 4, o + 2, o + 6, o + 3, o + 3, o + 6, o + 7}); }
 	camYaw = 0; camera(1, Input{}); camPos = camLook - V3(600, 0, -200);
-	updateParts(0); dog.animate(PoseIn{}, 0); sync();
+	updateParts(0); updateTrail(0); dog.animate(PoseIn{}, 0); sync();
 }
 
 std::string Game::save() const {
@@ -58,8 +61,8 @@ std::string Game::save() const {
 
 void Game::step(float dt, const Input& in) {
 	dt = clampf(dt, 0, .1f);
-	bool je = in.jump && !prevJump_, se = in.spin && !prevSpin_, ce = in.crouch && !prevCrouch_, st = in.start && !prevStart_;
-	prevJump_ = in.jump; prevSpin_ = in.spin; prevCrouch_ = in.crouch; prevStart_ = in.start;
+	bool je = in.jump && !prevJump_, se = in.spin && !prevSpin_, ce = in.crouch && !prevCrouch_, st = in.start && !prevStart_, be = in.bite && !prevBite_;
+	prevJump_ = in.jump; prevSpin_ = in.spin; prevCrouch_ = in.crouch; prevStart_ = in.start; prevBite_ = in.bite;
 	if (mode == Mode::Title) {
 		time_ += dt; endT_ += dt;
 		float a = endT_ * .06f + 2.4f; camLook = V3(-3400, 0, 650); camPos = V3(std::cos(a) * 9500, std::sin(a) * 9500, 2600);
@@ -73,28 +76,28 @@ void Game::step(float dt, const Input& in) {
 	if (st) hud.paused = !hud.paused;
 	if (hud.paused) { synth.hover = false; return; }
 	int n = std::max(1, int(std::ceil(dt * 120 - .01f)));
-	for (int i = 0; i < n; i++) tick(dt / float(n), in, je && i == 0, se && i == 0, ce && i == 0);
+	for (int i = 0; i < n; i++) tick(dt / float(n), in, je && i == 0, se && i == 0, ce && i == 0, be && i == 0);
 	camera(dt, in);
 	animatePlayer(dt, std::sqrt(in.mx * in.mx + in.my * in.my));
-	updateParts(dt); sync();
+	updateParts(dt); updateTrail(dt); sync();
 }
 
-void Game::tick(float dt, const Input& in, bool je, bool se, bool ce) {
+void Game::tick(float dt, const Input& in, bool je, bool se, bool ce, bool be) {
 	time_ += dt;
 	for (const Mover& m : world.movers) { // plataformas móviles
 		Solid& s = world.solids[size_t(m.solid)]; V3 np = lerp(m.a, m.b, .5f - .5f * std::cos(time_ * 2 * kPi / m.period)); np.z -= s.h.z;
 		s.delta = s.c.z == 0 ? V3() : np - s.c; s.c = np;
 	}
-	movePlayer(dt, in, je, se, ce);
+	movePlayer(dt, in, je, se, ce, be);
 	things(dt); bossTick(dt);
 	msgT_ -= dt; banT_ -= dt;
 	if (mode == Mode::Ending) { endT_ += dt; if (std::fmod(endT_, .45f) < dt && endT_ < 40) { float a = rng_.range(0, 6.28f); burst(world.village + V3(std::cos(a) * 700, std::sin(a) * 700, rng_.range(500, 1000)), 34, {rng_.range(.3f, 1), rng_.range(.2f, 1), rng_.range(.2f, 1)}, 520, 11, true, 300); } }
 }
 
 // ---------------------------------------------------------------- Movimiento
-void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce) {
+void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce, bool be) {
 	Player& P = pl;
-	for (float* t : {&P.coyote, &P.buffer, &P.spinT, &P.spinCd, &P.invuln, &P.chainT, &P.poundStun, &P.poundBoost, &P.noCtrl, &P.wallT, &P.celebrate}) *t = std::max(0.f, *t - dt);
+	for (float* t : {&P.coyote, &P.buffer, &P.spinT, &P.spinCd, &P.invuln, &P.chainT, &P.poundStun, &P.poundBoost, &P.noCtrl, &P.biteT, &P.biteCd, &P.wallT, &P.celebrate}) *t = std::max(0.f, *t - dt);
 	if (P.grounded && P.ground >= 0) P.p += world.solids[size_t(P.ground)].delta;
 	V3 f = fwd(camYaw), r(-f.y, f.x, 0), wish = f * in.my + r * in.mx;
 	float mag = std::min(1.f, len(wish)); wish = norm(wish);
@@ -103,9 +106,15 @@ void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce) {
 	float speed = len2D(P.v);
 	bool crouch = in.crouch && P.grounded;
 
+	// --- Esprint: arranca en el suelo y conserva el impulso en el aire ---
+	bool dash = in.sprint && mag > .1f && !in.crouch && !P.swimming && !P.hovering && !P.pounding && P.noCtrl <= 0 && (P.grounded || P.sprinting);
+	if (dash && !P.sprinting) { synth.play(Sfx::Dash); burst(P.p + V3(0, 0, 40), 18, kSpark, 380, 9, true, 200); }
+	P.sprinting = dash;
+	const float top = dash ? kSprint : kRun;
+
 	// --- Aceleración horizontal ---
 	if (P.noCtrl <= 0) {
-		V3 tgt = wish * (mag * (crouch ? 260 : (P.swimming ? 520 : kRun))), hv(P.v.x, P.v.y, 0);
+		V3 tgt = wish * (mag * (crouch ? 260 : (P.swimming ? 520 : top))), hv(P.v.x, P.v.y, 0);
 		float a = P.grounded || P.swimming ? (crouch ? 1500 : kAccel) : kAirAccel;
 		if (P.grounded && dot(tgt, hv) < 0) a *= 1.8f; // giro seco
 		if (P.longJump && !P.grounded) { tgt = mag > .1f ? wish * std::max(kRun, speed * .98f) : hv * .9f; a = 1100; }
@@ -127,7 +136,7 @@ void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce) {
 			started = true;
 			if (P.poundBoost > 0) { jump(kPoundJump, Anim::Double, Sfx::Triple); P.chain = 0; }
 			else if (in.crouch && P.grounded && speed > 330) {
-				V3 d = norm({P.v.x, P.v.y, 0}); jump(kLongUp, Anim::LongJump, Sfx::Double); P.v.x = d.x * kLongFwd; P.v.y = d.y * kLongFwd; P.yaw = std::atan2(d.y, d.x); P.longJump = true; P.chain = 0;
+				V3 d = norm({P.v.x, P.v.y, 0}); jump(kLongUp, Anim::LongJump, Sfx::Double); P.v.x = d.x * std::max(kLongFwd, speed); P.v.y = d.y * std::max(kLongFwd, speed); P.yaw = std::atan2(d.y, d.x); P.longJump = true; P.chain = 0;
 			} else if (in.crouch && P.grounded) { jump(kBackflip, Anim::Backflip, Sfx::Triple); V3 b = fwd(P.yaw) * -230; P.v.x = b.x; P.v.y = b.y; P.chain = 0; }
 			else {
 				P.chain = P.chainT > 0 && speed > 300 ? (P.chain + 1) % 3 : 0;
@@ -143,7 +152,8 @@ void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce) {
 	if (P.hovering) { P.hover -= dt; if (!in.jump || P.hover <= 0 || P.grounded || P.swimming) P.hovering = false; }
 	// --- Pisotón y cola tornado ---
 	if (ce && !P.grounded && !P.swimming && !P.pounding) { P.pounding = true; P.hovering = false; P.longJump = false; P.v = {0, 0, 260}; P.noCtrl = 0; setAnim(Anim::Pound); P.animT = 0; synth.play(Sfx::Spin, .6f); }
-	if (se && P.spinCd <= 0 && !P.pounding && P.celebrate <= 0) { P.spinT = .42f; P.spinCd = .6f; P.animT = 0; synth.play(Sfx::Spin); if (!P.grounded && !P.swimming) P.v.z = std::max(P.v.z, 240.f); }
+	if (be && P.biteCd <= 0 && P.spinT <= 0 && !P.pounding && P.celebrate <= 0) bite();
+	if (se && P.spinCd <= 0 && P.biteT <= 0 && !P.pounding && P.celebrate <= 0) { P.spinT = .42f; P.spinCd = .6f; P.animT = 0; synth.play(Sfx::Spin); if (!P.grounded && !P.swimming) P.v.z = std::max(P.v.z, 240.f); }
 
 	// --- Vertical ---
 	if (P.swimming) P.v.z = lerpf(P.v.z, 0, std::min(1.f, dt * 7));
@@ -168,8 +178,39 @@ void Game::land(float impact) {
 	if (P.pounding) {
 		P.pounding = false; P.poundStun = .16f; P.poundBoost = .5f; stomped_ = true;
 		synth.play(Sfx::Pound); burst(P.p, 22, kDust, 420, 15, false, 250);
-	} else if (impact < -300) { synth.play(Sfx::Land, .6f); burst(P.p, 7, kDust, 170, 10, false, 100); }
+	} else if (impact < -300) { footstep(0, 1.5f); footstep(1, 1.3f); synth.play(Sfx::Land, .35f); burst(P.p, 7, kDust, 170, 10, false, 100); }
 	P.chainT = .2f; P.longJump = false; P.hovering = false; P.hover = kHoverTime; P.noCtrl = 0;
+}
+
+Surf Game::footing() const {
+	const V3 p = pl.p;
+	auto on = [&](V3 c, float r) { return len2D(p - c) < r && std::fabs(p.z - c.z) < 45; };
+	if (on(world.button, 84) || on(world.village, 120)) return Surf::Metal; // botón y placa dorada de la plaza
+	for (V3 q : world.pads) if (on(q, 88)) return Surf::Metal;
+	return pl.ground >= 0 ? world.solids[size_t(pl.ground)].surf : world.surface(p.x, p.y);
+}
+
+void Game::footstep(int foot, float vol) {
+	static const Col dust[int(Surf::COUNT)] = {{.85f, .7f, .42f}, {.2f, .42f, .08f}, {.6f, .44f, .27f}, {.4f, .37f, .34f}, {.2f, .17f, .17f}, {.6f, .45f, .3f}, {.7f, .66f, .58f}, {.8f, .75f, .6f}, {.3f, .8f, 1}, {.8f, .92f, 1}};
+	stepSurf = footing(); steps++; synth.step(stepSurf, foot, vol);
+	if (len2D(pl.v) > 500) burst(pl.p, pl.sprinting ? 4 : 2, dust[int(stepSurf)], pl.sprinting ? 190 : 90, stepSurf == Surf::Water ? 8 : 7, false, stepSurf == Surf::Water ? 900 : 120);
+}
+
+// ---------------------------------------------------------------- Mordisco
+void Game::bite() { // se lanza hacia el enemigo más cercano que tenga delante
+	Player& P = pl; V3 best; float bd = 330; const V3 f = fwd(P.yaw);
+	auto aim = [&](V3 e) { V3 d(e.x - P.p.x, e.y - P.p.y, 0); float l = len(d); if (l < bd && std::fabs(e.z - P.p.z) < 130 && dot(d, f) > l * .3f) { bd = l; best = d; } };
+	for (const Crab& c : crabs) if (c.dead <= 0) aim(c.p);
+	for (size_t i = 0; i < world.urchins.size(); i++) if (urchinDead_[i] <= 0) aim(world.urchins[i]);
+	if (boss.s == BossS::Dizzy) aim(boss.p);
+	if (bd < 330) P.yaw = std::atan2(best.y, best.x);
+	V3 d = fwd(P.yaw); float v = P.swimming ? 500 : std::max(len2D(P.v), 760.f); P.v.x = d.x * v; P.v.y = d.y * v;
+	P.biteT = kBiteTime; P.biteCd = .5f; P.noCtrl = std::max(P.noCtrl, .14f); P.hovering = false; synth.play(Sfx::Bite);
+}
+
+bool Game::biting(V3 e, float reach) const {
+	V3 d(e.x - pl.p.x, e.y - pl.p.y, 0); float l = len(d);
+	return pl.biteT > 0 && l < reach && std::fabs(e.z - pl.p.z) < 100 && (l < 60 || dot(d, fwd(pl.yaw)) > l * .35f);
 }
 
 void Game::collide(bool was) {
@@ -283,6 +324,7 @@ void Game::things(float dt) {
 		float dz = P.p.z - c.p.z; bool kill = false;
 		if (d < kCrabR + kR + 12 && dz > 22 && dz < 80 && P.v.z < 0) { kill = true; if (!P.pounding) { P.v.z = prevJump_ ? 1100 : 700; P.hover = kHoverTime; P.jumpHeld = false; setAnim(Anim::Double); } }
 		else if (P.spinT > 0 && d < 150 && std::fabs(dz) < 100) kill = true;
+		else if (biting(c.p, 165)) kill = true;
 		else if (stomp && d < 230 && std::fabs(dz) < 60) kill = true;
 		else if (wind(c.p, kCrabR)) kill = true;
 		else if (d < kCrabR + kR - 6 && dz > -60 && dz <= 45) hurt(c.p);
@@ -291,7 +333,7 @@ void Game::things(float dt) {
 	for (size_t i = 0; i < world.urchins.size(); i++) { // los erizos no se pueden pisar: usa la cola o el viento
 		V3 u = world.urchins[i]; if (urchinDead_[i] > 0) { urchinDead_[i] = std::max(len2D(u - P.p) < 1200 ? 1.f : 0.f, urchinDead_[i] - dt); continue; }
 		float d = len2D(u - P.p), dz = P.p.z - u.z;
-		if ((P.spinT > 0 && d < 150 && std::fabs(dz) < 100) || wind(u, 45)) { urchinDead_[i] = 30; synth.play(Sfx::Kill); burst(u + V3(0, 0, 35), 18, {.25f, .1f, .4f}, 420, 10, false); }
+		if ((P.spinT > 0 && d < 150 && std::fabs(dz) < 100) || biting(u, 165) || wind(u, 45)) { urchinDead_[i] = 30; synth.play(Sfx::Kill); burst(u + V3(0, 0, 35), 18, {.25f, .1f, .4f}, 420, 10, false); }
 		else if (d < 45 + kR && dz > -80 && dz < 75) hurt(u);
 	}
 	for (const Sign& s : world.signs) if (len2D(s.p - P.p) < s.r && std::fabs(s.p.z - P.p.z) < 200 && msgT_ <= 0) say(s.text, .3f);
@@ -336,7 +378,7 @@ void Game::bossTick(float dt) {
 		break;
 	}
 	case BossS::Dizzy:
-		if (d < 270 && P.p.z < b.p.z + 330 && (P.spinT > 0 || P.pounding || stomped_ || (P.v.z < -100 && P.p.z > b.p.z + 90 && d < 200))) { bossHit(); return; }
+		if (d < 270 && P.p.z < b.p.z + 330 && (P.spinT > 0 || P.biteT > 0 || P.pounding || stomped_ || (P.v.z < -100 && P.p.z > b.p.z + 90 && d < 200))) { bossHit(); return; }
 		if (b.t > 3.6f) { b.s = BossS::Chase; b.t = 0; }
 		return; // mareado no hace daño
 	case BossS::Slam: { // salta y cae con una onda expansiva
@@ -360,6 +402,7 @@ void Game::camera(float dt, const Input& in) {
 	// La altura solo sigue de verdad al aterrizar o alejarse: los saltos no marean
 	float dz = pl.p.z - camZ_, rate = pl.grounded || pl.swimming ? 7.f : (std::fabs(dz) > 260 || dz < -40 ? 5.f : 1.f);
 	camZ_ += dz * (1 - std::exp(-dt * rate)); camZ_ = clampf(camZ_, pl.p.z - 420, pl.p.z + 160);
+	fov = lerpf(fov, pl.sprinting && len2D(pl.v) > 900 ? 86.f : 74.f, 1 - std::exp(-dt * 6));
 	bool arena = boss.s != BossS::Sleep && boss.s != BossS::Dead;
 	if (arena && camIdle_ <= 0) camPitch = lerpf(camPitch, .55f, 1 - std::exp(-dt * 2)); // vista más cenital contra el jefe
 	V3 look(pl.p.x, pl.p.y, camZ_ + 95); float dist = arena ? 950.f : 640.f;
@@ -385,20 +428,27 @@ void Game::animatePlayer(float dt, float stick) {
 	Player& P = pl; P.animT += dt; float sp = len2D(P.v);
 	if (P.celebrate > 0 && P.grounded) setAnim(Anim::Victory);
 	else if (P.spinT > 0) setAnim(Anim::Spin);
+	else if (P.biteT > 0 && !(P.sprinting && P.grounded)) setAnim(Anim::Bite);
 	else if (P.swimming) setAnim(Anim::Swim);
 	else if (P.grounded) {
 		if (P.poundStun > 0) setAnim(Anim::Pound);
 		else if (prevCrouch_) setAnim(Anim::Crouch);
+		else if (P.sprinting && sp > 500) setAnim(Anim::Sprint);
 		else if (sp > 60 && (stick > .1f || sp > 200)) setAnim(Anim::Run); else setAnim(Anim::Idle);
 	} else if (P.pounding) setAnim(Anim::Pound);
 	else if (P.hovering) setAnim(Anim::Hover);
 	else if (P.wallT > .08f && P.v.z < 0) setAnim(Anim::WallSlide);
 	else if (P.anim == Anim::Hurt || P.anim == Anim::LongJump || (P.anim == Anim::Triple && P.animT < .8f) || (P.anim == Anim::Backflip && P.animT < .75f)) {}
-	else if (P.v.z < -150 || P.anim == Anim::Run || P.anim == Anim::Idle || P.anim == Anim::Hover || P.anim == Anim::Spin || P.anim == Anim::Crouch || P.anim == Anim::WallSlide || P.anim == Anim::Swim || P.anim == Anim::Victory) setAnim(Anim::Fall);
-	if (P.grounded) P.phase = std::fmod(P.phase + sp * dt * .021f, 2 * kPi);
-	if (P.grounded && sp > 500 && std::fmod(P.phase, kPi) < sp * dt * .021f) burst(P.p, 2, kDust, 80, 7, false, -40);
+	else if (P.v.z < -150 || P.anim == Anim::Run || P.anim == Anim::Sprint || P.anim == Anim::Bite || P.anim == Anim::Idle || P.anim == Anim::Hover || P.anim == Anim::Spin || P.anim == Anim::Crouch || P.anim == Anim::WallSlide || P.anim == Anim::Swim || P.anim == Anim::Victory) setAnim(Anim::Fall);
+	if (P.grounded) { // una pisada por cada pata que toca el suelo
+		bool gallop = P.anim == Anim::Sprint; float a = P.phase, b = a + sp * dt * (gallop ? .0145f : .021f);
+		const float* falls = gallop ? kGallopFalls : kRunFalls; int n = gallop ? 4 : 2;
+		if (gallop || P.anim == Anim::Run || (P.anim == Anim::Crouch && sp > 60)) for (int i = 0; i < n; i++)
+			if (std::floor((b - falls[i]) / (2 * kPi)) > std::floor((a - falls[i]) / (2 * kPi))) footstep(i, P.anim == Anim::Crouch ? .4f : gallop ? (i < 2 ? .85f : 1.05f) : lerpf(.5f, 1.f, clampf(sp / kRun, 0, 1)));
+		P.phase = std::fmod(b, 2 * kPi);
+	}
 	synth.hover = P.hovering;
-	PoseIn in; in.anim = P.anim; in.t = P.animT; in.phase = P.phase; in.speed = clampf(sp / kRun, 0, 1); in.time = time_; in.lean = P.lean;
+	PoseIn in; in.anim = P.anim; in.t = P.animT; in.phase = P.phase; in.speed = clampf(sp / kRun, 0, 1); in.time = time_; in.lean = P.lean; in.jaw = P.biteT > kBiteTime - kBiteSnap ? .95f : 0;
 	if (!headless) dog.animate(in, dt);
 }
 
@@ -417,6 +467,24 @@ void Game::updateParts(float dt) {
 		Part& q = parts_[g][i]; q.life -= dt; q.v.z -= q.grav * dt; q.v *= 1 - std::min(1.f, dt * 1.6f); q.p += q.v * dt;
 		float s = q.life > 0 ? q.size * std::sqrt(q.life / q.max) : 0; Mesh& m = g ? partGlow : partSolid; V3 c = q.life > 0 ? q.p : pl.p;
 		for (size_t k = 0; k < 6; k++) { Vtx& w = m.v[i * 6 + k]; w.p = c + dirs[k] * s; w.n = dirs[k]; w.c = q.c; }
+	}
+}
+
+void Game::updateTrail(float dt) { // tres cintas de luz que se afilan hacia la cola
+	for (Mark& m : marks_) m.age += dt;
+	while (!marks_.empty() && marks_.back().age > kTrailLife) marks_.pop_back();
+	V3 f = fwd(pl.yaw), here = pl.p - f * 34;
+	if (pl.sprinting && len2D(pl.v) > 900) {
+		if (marks_.empty() || len(marks_.front().p - here) > 17) marks_.insert(marks_.begin(), {here, V3(-f.y, f.x, 0), 0});
+		if (marks_.size() > size_t(kTrail)) marks_.pop_back();
+		if (dt > 0 && rng_.u() < dt * 45) burst(here + V3(0, 0, 45), 1, kSpark, 90, 6, true, -60);
+	}
+	const float off[3] = {-19, 0, 19}, up[3] = {28, 56, 28}; const Col col[3] = {{1, .42f, .06f}, {1, .85f, .45f}, {1, .42f, .06f}};
+	for (size_t k = 0; k < 3; k++) for (size_t i = 0; i < size_t(kTrail); i++) {
+		Mark m = marks_.empty() ? Mark{pl.p, {0, 1, 0}, kTrailLife} : marks_[std::min(i, marks_.size() - 1)];
+		float w = i < marks_.size() ? clampf(1 - m.age / kTrailLife, 0, 1) : 0; w *= smooth(0, 3, float(i) + 1.2f);
+		V3 c = m.p + m.side * off[k] + V3(0, 0, up[k]), s = m.side * (w * (k == 1 ? 9.f : 5.5f));
+		for (size_t j = 0; j < 4; j++) { Vtx& v = trail.v[(k * size_t(kTrail) + i) * 4 + j]; v.p = c + s * (j % 2 ? 1.f : -1.f); v.n = {0, 0, j < 2 ? 1.f : -1.f}; v.c = shade(col[k], .25f + .75f * w); }
 	}
 }
 

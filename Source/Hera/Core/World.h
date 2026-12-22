@@ -1,6 +1,7 @@
 // La isla: terreno, colisiones, decorado y colocación de objetos.
 #pragma once
 #include "Mesh.h"
+#include "Surf.h"
 #include <string>
 
 namespace hera {
@@ -10,6 +11,7 @@ struct Solid {
 	V3 c, h;         // centro y semiejes (cilindro: h.x = radio, h.z = semialtura)
 	float yaw = 0;
 	bool on = true;
+	Surf surf = Surf::Stone;
 	V3 delta;        // desplazamiento del último paso (plataformas móviles)
 	float top() const { return c.z + h.z; }
 	float bottom() const { return c.z - h.z; }
@@ -26,6 +28,7 @@ public:
 	void build();
 	float height(float x, float y) const;
 	V3 normal(float x, float y) const;
+	Surf surface(float x, float y) const; // terreno, sin contar los sólidos
 	V3 ground(float x, float y, float up = 0) const { return {x, y, height(x, y) + up}; }
 
 	std::vector<Mesh> meshes; // geometría estática lista para dibujar
@@ -42,9 +45,12 @@ public:
 private:
 	std::vector<float> hgt_;
 	float at(int i, int j) const { return hgt_[size_t(j * (N + 1) + i)]; }
+	// Pesos (0..1) con los que se mezclan color, textura y sonido del suelo.
+	struct Cover { float var, fine, lava, dry, flat, trail, plaza; };
+	Cover cover(V3 p, V3 n) const;
 	float shape(float x, float y) const;
-	int addBox(V3 c, V3 h, float yaw = 0);
-	int addCyl(V3 base, float r, float height);
+	int addBox(V3 c, V3 h, float yaw = 0, Surf surf = Surf::Stone);
+	int addCyl(V3 base, float r, float height, Surf surf = Surf::Stone);
 	void place();
 	void meshTerrain();
 	void meshWater();

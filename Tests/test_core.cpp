@@ -127,6 +127,40 @@ static bool camara(Bot& b) { // en la arena, la cámara nunca queda dentro del s
 	}
 	return true;
 }
+static bool esprint(Bot& b) {
+	Game& g = b.g; g.headless = false; V3 a = g.world.ground(-6700, -120); b.put(a);
+	auto low = [&](float x0, float x1) { float z = 1e9f; for (const Vtx& v : g.dog.mesh.v) if (v.p.x > x0 && v.p.x < x1) z = std::min(z, v.p.z); return z; };
+	auto lit = [&] { float w = 0; for (size_t i = 0; i < g.trail.v.size(); i += 4) w = std::max(w, len(g.trail.v[i].p - g.trail.v[i + 1].p)); return w; };
+	b.in.my = 1; b.tick(40); float run = len2D(g.pl.v); CHECK(run > 780 && run < 840 && g.pl.anim == Anim::Run && lit() < .01f); int s0 = g.steps; b.tick(60); int walkSteps = g.steps - s0;
+	b.put(a); b.in.my = 1; b.in.sprint = true; b.tick(40); CHECK(len2D(g.pl.v) > 1300 && g.pl.anim == Anim::Sprint && lit() > 8 && g.fov > 80); s0 = g.steps;
+	float front = 1e9f, back = 1e9f, top = 0; for (int i = 0; i < 60; i++) { b.tick(); front = std::min(front, low(18, 60)); back = std::min(back, low(-60, 0)); for (const Vtx& v : g.dog.mesh.v) top = std::max(top, v.p.z); }
+	printf("   patas delanteras a %.1f cm del suelo, traseras a %.1f; altura %.0f; pasos/s %d corriendo, %d al galope\n", front, back, top, walkSteps, g.steps - s0);
+	CHECK(front > -7 && front < 7 && back > -7 && back < 7); CHECK(top < 112); CHECK(g.steps - s0 > walkSteps);
+	b.in.sprint = false; b.tick(40); CHECK(len2D(g.pl.v) < 840 && g.pl.anim == Anim::Run && lit() < .01f && g.fov < 76);
+	b.in = Input{}; b.in.sprint = true; b.tick(30); CHECK(!g.pl.sprinting && g.pl.anim == Anim::Idle); return true; // sin dirección no esprinta
+}
+static bool pasos(Bot& b) {
+	Game& g = b.g; World& w = g.world; g.timedLeft = 99;
+	auto walkOn = [&](V3 p, V3 dir, Surf want) { b.put(p); g.pl.invuln = 9; int n = g.steps; bool ok = false; for (int i = 0; i < 25 && !ok; i++) { b.steer(g.pl.p + dir * 300); b.tick(); ok = g.steps > n && g.stepSurf == want; } if (!ok) printf("   en (%.0f %.0f %.0f) suena %d, se esperaba %d (%d pasos)\n", p.x, p.y, p.z, int(g.stepSurf), int(want), g.steps - n); return ok; };
+	CHECK(walkOn(w.ground(-5000, 300), {1, 0, 0}, Surf::Grass)); CHECK(walkOn(w.path[130], norm(w.path[132] - w.path[130]), Surf::Dirt));
+	CHECK(walkOn(w.shipDeck, {0, 1, 0}, Surf::Wood)); CHECK(walkOn(w.arena + V3(300, 0, 0), {0, 1, 0}, Surf::Gravel)); CHECK(walkOn(w.village + V3(-110, 0, 20), {1, 0, 0}, Surf::Metal));
+	CHECK(walkOn(w.village + V3(160, -60, 20), {0, 1, 0}, Surf::Stone)); CHECK(walkOn(b.top(w.timed[0]) - V3(60, 0, 0), {1, 0, 0}, Surf::Energy));
+	V3 beach, shore; for (float x = -7000; x > -10500; x -= 10) { float h = w.height(x, 0); if (h > 25 && h < 60) beach = w.ground(x, 0); if (h > -30 && h < -20) shore = w.ground(x, 0); }
+	CHECK(walkOn(beach, {0, 1, 0}, Surf::Sand)); CHECK(walkOn(shore, {0, 1, 0}, Surf::Water));
+	b.put(w.ground(-5000, 300)); int n = g.steps; b.in = Input{}; b.tick(60); CHECK(g.steps == n); // quieta, en silencio
+	float bright[int(Surf::COUNT)]; // brillo medio: cruces por cero ponderados
+	for (int s = 0; s < int(Surf::COUNT); s++) { Synth y; y.music = false; std::vector<int16_t> a(22050 * 2); y.step(Surf(s), 0); y.render(a.data(), 22050); double e = 0, d = 0; int pk = 0; for (size_t i = 2; i < a.size(); i += 2) { e += double(a[i]) * a[i]; double q = a[i] - a[i - 2]; d += q * q; pk = std::max(pk, std::abs(int(a[i]))); } bright[s] = float(std::sqrt(d / e)); printf("   superficie %d: pico %d, brillo %.3f\n", s, pk, double(bright[s])); CHECK(pk > 1500 && pk < 24000); }
+	CHECK(bright[int(Surf::Grass)] > bright[int(Surf::Sand)] * 1.5f && bright[int(Surf::Stone)] > bright[int(Surf::Wood)] * 1.5f && bright[int(Surf::Dirt)] < bright[int(Surf::Rock)]); return true;
+}
+static bool mordisco(Bot& b) {
+	Game& g = b.g; int hp = g.pl.hp;
+	auto nip = [&] { b.in = Input{}; b.in.bite = true; b.tick(3); b.in = Input{}; b.tick(25); };
+	b.put(g.crabs[0].p + V3(-230, 0, 0)); g.pl.p = g.crabs[0].p + V3(-230, 0, 0); g.pl.yaw = 0; nip(); CHECK(g.crabs[0].dead > 0 && g.pl.hp == hp);
+	V3 c = g.crabs[1].p; g.pl.p = c + V3(-230, 0, 0); g.pl.yaw = kPi; g.pl.invuln = 9; nip(); CHECK(g.crabs[1].dead <= 0); // de espaldas no muerde
+	V3 u = g.world.urchins[0]; b.put(u + V3(-220, 0, 0)); g.pl.yaw = 0; g.pl.invuln = 0; nip(); CHECK(!g.instances.empty() && g.pl.hp == hp); b.walk(u, 30, 2); CHECK(g.pl.hp == hp); // el erizo ya no está
+	b.put(g.world.arena + V3(-330, 0, 0)); g.boss.s = Game::BossS::Dizzy; g.boss.t = -5; g.pl.yaw = 0; int bh = g.boss.hp; nip(); CHECK(g.boss.hp == bh - 1);
+	g.headless = false; b.put(g.world.ground(-6000, 100)); b.in.bite = true; b.tick(8); Pose p = Dog::makePose(PoseIn{Anim::Bite, .1f, 0, 0, 0, 0, .95f}); CHECK(g.pl.anim == Anim::Bite && p.q[B_JAW].y > .4f); return true;
+}
 static bool partida(Bot& b) { // daño, muerte, guardado, final y pausa
 	Game& g = b.g; int hp = g.pl.hp; b.put(g.world.urchins[0] + V3(-250, 0, 60)); b.walk(g.world.urchins[0], 60, 2); CHECK(g.pl.hp == hp - 1);
 	g.pl.hp = 1; g.pl.invuln = 0; b.put(g.world.urchins[1] + V3(-250, 0, 60)); for (int i = 0; i < 100 && g.pl.hp == 1; i++) { b.steer(g.world.urchins[1]); b.tick(); } CHECK(g.pl.hp == 4 && len2D(g.pl.p - g.world.village) < 500);
@@ -139,7 +173,7 @@ static bool partida(Bot& b) { // daño, muerte, guardado, final y pausa
 static bool caos(Bot& b) { // mandos aleatorios: nunca atraviesa el suelo, ni NaN, ni se escapa
 	Rng r(5); Game& g = b.g;
 	for (int k = 0; k < 60 * 60 * 8; k++) {
-		if (k % 11 == 0) { b.in.mx = r.range(-1, 1); b.in.my = r.range(-.6f, 1); b.in.jump = r.u() < .5f; b.in.spin = r.u() < .1f; b.in.crouch = r.u() < .15f; b.in.camYaw = r.range(-.03f, .03f); }
+		if (k % 11 == 0) { b.in.mx = r.range(-1, 1); b.in.my = r.range(-.6f, 1); b.in.jump = r.u() < .5f; b.in.spin = r.u() < .1f; b.in.crouch = r.u() < .15f; b.in.sprint = r.u() < .4f; b.in.bite = r.u() < .15f; b.in.camYaw = r.range(-.03f, .03f); }
 		if (k % 3600 == 0) { V3 q = g.world.crabs[size_t(k / 3600) % g.world.crabs.size()]; g.pl.p = q + V3(0, 0, 400); }
 		g.step(k % 7 == 0 ? .05f : 1 / 60.f, b.in); V3 p = g.pl.p;
 		CHECK(std::isfinite(p.x + p.y + p.z + g.camPos.x + g.camPos.z)); CHECK(p.z >= g.world.height(p.x, p.y) - 2); CHECK(len2D(p) < 13500 && p.z < 8000); CHECK(g.pl.hp >= 1 && g.pl.hp <= 4);
@@ -195,7 +229,7 @@ static bool mallas(Bot& b) { // orientación hacia fuera y dog con normales vál
 }
 
 int main(int argc, char** argv) {
-	struct T { const char* n; bool (*f)(Bot&); } ts[] = {{"camino", camino}, {"cumbre", cumbre}, {"cielo", cielo}, {"laguna", laguna}, {"ruinas", ruinas}, {"naufragio", naufragio}, {"cachorros", cachorros}, {"galletas", galletas}, {"jefe", jefe}, {"camara", camara}, {"partida", partida}, {"caos", caos}, {"mallas", mallas}, {"texturas", texturas}};
+	struct T { const char* n; bool (*f)(Bot&); } ts[] = {{"camino", camino}, {"cumbre", cumbre}, {"cielo", cielo}, {"laguna", laguna}, {"ruinas", ruinas}, {"naufragio", naufragio}, {"cachorros", cachorros}, {"galletas", galletas}, {"jefe", jefe}, {"camara", camara}, {"esprint", esprint}, {"pasos", pasos}, {"mordisco", mordisco}, {"partida", partida}, {"caos", caos}, {"mallas", mallas}, {"texturas", texturas}};
 	int bad = 0, ran = 0;
 	for (T& t : ts) { if (argc > 1 && std::strcmp(argv[1], t.n)) continue; auto b = std::make_unique<Bot>(); bool ok = t.f(*b); printf("%s %s\n", ok ? "OK   " : "FALLA", t.n); bad += !ok; ran++; }
 	return bad || !ran;
