@@ -39,8 +39,9 @@ void Game::init(const std::string& s) {
 	pl.p = pl.safe = world.spawn; camZ_ = pl.p.z;
 	for (int g = 0; g < 2; g++) {
 		parts_[g].assign(size_t(kMaxParts), Part{});
-		Mesh& m = g ? partGlow : partSolid; m.mat = g ? Mat::Glow : Mat::Prop;
+		Mesh& m = g ? partGlow : partSolid; m.mat = g ? Mat::Glow : Mat::Detail;
 		m.v.assign(size_t(kMaxParts) * 6, Vtx{}); // octaedros
+		for (Vtx& v : m.v) v.surface = g ? layer::Spark : layer::Biscuit;
 		for (int i = 0; i < kMaxParts; i++) { int o = i * 6; for (int q : {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5}) m.t.push_back(o + q); }
 	}
 	camYaw = 0; camera(1, Input{}); camPos = camLook - V3(600, 0, -200);
@@ -422,7 +423,8 @@ void Game::updateParts(float dt) {
 void Game::buildLibrary() {
 	library.resize(LM_COUNT); auto L = [&](int i, Mat m) -> Mesh& { library[size_t(i)].mat = m; return library[size_t(i)]; };
 	auto boneShape = [](float s, Col c, float cell) { return sculpt({limb({-24 * s, 0, 0}, {24 * s, 0, 0}, 8 * s, 8 * s, c, 0, 5 * s), blob({-28 * s, 0, 8 * s}, {11 * s, 9 * s, 11 * s}, c, 0, 5 * s), blob({-28 * s, 0, -8 * s}, {11 * s, 9 * s, 11 * s}, c, 0, 5 * s), blob({28 * s, 0, 8 * s}, {11 * s, 9 * s, 11 * s}, c, 0, 5 * s), blob({28 * s, 0, -8 * s}, {11 * s, 9 * s, 11 * s}, c, 0, 5 * s)}, cell * s); };
-	library[LM_Biscuit] = boneShape(.62f, {.8f, .4f, .11f}, 3); library[LM_Biscuit].mat = Mat::Prop;
+	library[LM_Biscuit] = boneShape(.62f, {.8f, .4f, .11f}, 3); library[LM_Biscuit].mat = Mat::Detail;
+	for (Vtx& v : library[LM_Biscuit].v) v.surface = layer::Biscuit;
 	library[LM_Bone] = boneShape(1.6f, {1, .6f, .1f}, 2.6f); library[LM_Bone].mat = Mat::Gold;
 
 	auto crab = [](Col shell, Col belly, bool crown) {
@@ -433,14 +435,23 @@ void Game::buildLibrary() {
 			p.push_back(limb({22, s * 13, 44}, {27, s * 14, 64}, 3.5f, 3.5f, shell, 0, 3));
 		}
 		Mesh m = sculpt(p, 2.6f, [](V3 q, V3, Col b) { return shade(b, 1 + .22f * noise(q * .13f)); });
-		for (float s : {-1.f, 1.f}) { m.ball({28, s * 14, 69}, {8, 8, 9}, 14, {.92f, .92f, .9f}); m.ball({33.5f, s * 14, 69}, {3.6f, 4.4f, 5.4f}, 10, {.01f, .01f, .012f}); m.box({30, s * 14, 80}, {8, 9, 2.2f}, rotX(s * .45f), shade(shell, .4f), 1); }
+		m.mat = Mat::Detail;
+		for (float s : {-1.f, 1.f}) {
+			m.surface = layer::Glass;
+			m.ball({28, s * 14, 69}, {8, 8, 9}, 14, {.92f, .92f, .9f});
+			m.ball({33.5f, s * 14, 69}, {3.6f, 4.4f, 5.4f}, 10, {.01f, .01f, .012f});
+			m.surface = layer::Shell;
+			m.box({30, s * 14, 80}, {8, 9, 2.2f}, rotX(s * .45f), shade(shell, .4f), 1);
+		}
+		m.surface = layer::Metal;
 		if (crown) for (int i = 0; i < 9; i++) { float a = float(i) * 2 * kPi / 9; V3 d(std::cos(a) * 17, std::sin(a) * 17, 0), c(-6, 0, 50); m.box(c + d, {3, 6.4f, 6}, rotZ(a), {1, .6f, .08f}, 1); m.cyl(c + d + V3(0, 0, 6), c + d * 1.15f + V3(0, 0, 20), 5, .5f, 8, {1, .6f, .08f}); }
 		return m;
 	};
 	library[LM_Crab] = crab({.85f, .13f, .035f}, {.95f, .55f, .28f}, false); library[LM_Boss] = crab({.36f, .035f, .2f}, {.9f, .35f, .2f}, true);
 
-	Mesh& u = L(LM_Urchin, Mat::Prop); u.ball({0, 0, 32}, {30, 30, 27}, 16, {.13f, .05f, .24f});
+	Mesh& u = L(LM_Urchin, Mat::Detail); u.ball({0, 0, 32}, {30, 30, 27}, 16, {.13f, .05f, .24f});
 	for (int i = 0; i < 70; i++) { float z = 1 - 1.75f * (float(i) + .5f) / 70, r = std::sqrt(1 - z * z), a = float(i) * 2.39996f; V3 d(r * std::cos(a), r * std::sin(a), z); u.cyl(V3(0, 0, 32) + d * 22, V3(0, 0, 32) + d * 56, 4.2f, .2f, 5, {.42f, .16f, .6f}, false); }
+	u.surface = layer::Glass;
 	for (float s : {-1.f, 1.f}) { u.ball({28, s * 10, 38}, {5, 7, 8}, 10, {.95f, .95f, .9f}); u.ball({32, s * 10, 37}, {2.5f, 3, 4}, 8, {.01f, .01f, .01f}); }
 	Mesh& h = library[LM_Heart]; h = sculpt({limb({0, 0, -18}, {0, -9, 6}, 3, 11, {1, .06f, .12f}, 0, 4), limb({0, 0, -18}, {0, 9, 6}, 3, 11, {1, .06f, .12f}, 0, 4)}, 2.2f); h.mat = Mat::Glow;
 
@@ -450,16 +461,24 @@ void Game::buildLibrary() {
 	const Col sk{.33f, .45f, .16f}, sh{.3f, .17f, .07f};
 	std::vector<Prim> tp{blob({0, 0, 62}, {66, 56, 46}, sh, 0, 5), blob({0, 0, 34}, {68, 58, 18}, {.72f, .6f, .32f}, 0, 6), limb({55, 0, 50}, {88, 0, 86}, 17, 15, sk, 0, 8), blob({98, 0, 98}, {26, 22, 21}, sk, 0, 8)};
 	for (float s : {-1.f, 1.f}) for (float x : {-38.f, 38.f}) tp.push_back(limb({x, s * 40, 30}, {x * 1.25f, s * 56, 9}, 15, 14, sk, 0, 6));
-	Mesh& t = library[LM_Turtle]; t = sculpt(tp, 3, [](V3 q, V3, Col b) { float e = std::fabs(std::sin(q.x * .1f) * std::sin(q.y * .1f + 1.2f)); return b.r == .3f ? mix(b, {.55f, .36f, .13f}, smooth(.15f, .5f, e)) : b; }); t.mat = Mat::Prop;
-	for (float s : {-1.f, 1.f}) { t.ball({115, s * 12, 105}, {7, 7, 8}, 12, {.95f, .95f, .9f}); t.ball({120, s * 12.5f, 105}, {3, 4, 5}, 10, {.01f, .01f, .01f}); t.cyl({121, s * 12.5f, 105}, {123, s * 12.5f, 105}, 11, 11, 16, {.8f, .6f, .1f}); t.cyl({122.9f, s * 12.5f, 105}, {123.4f, s * 12.5f, 105}, 9, 9, 16, {.85f, .92f, .95f}); }
+	Mesh& t = library[LM_Turtle]; t = sculpt(tp, 3, [](V3 q, V3, Col b) { float e = std::fabs(std::sin(q.x * .1f) * std::sin(q.y * .1f + 1.2f)); return b.r == .3f ? mix(b, {.55f, .36f, .13f}, smooth(.15f, .5f, e)) : b; }); t.mat = Mat::Detail;
+	for (float s : {-1.f, 1.f}) {
+		t.surface = layer::Glass;
+		t.ball({115, s * 12, 105}, {7, 7, 8}, 12, {.95f, .95f, .9f});
+		t.ball({120, s * 12.5f, 105}, {3, 4, 5}, 10, {.01f, .01f, .01f});
+		t.surface = layer::Metal;
+		t.cyl({121, s * 12.5f, 105}, {123, s * 12.5f, 105}, 11, 11, 16, {.8f, .6f, .1f});
+		t.surface = layer::Glass;
+		t.cyl({122.9f, s * 12.5f, 105}, {123.4f, s * 12.5f, 105}, 9, 9, 16, {.85f, .92f, .95f});
+	}
 
 	Mesh& pf = L(LM_Plat, Mat::Prop); for (int i = 0; i < 5; i++) pf.box({-76 + float(i) * 38, 0, 0}, {18, 95, 14}, Quat(), i % 2 ? Col{.5f, .3f, .13f} : Col{.42f, .24f, .1f}, 4);
 	Mesh& tm = L(LM_Timed, Mat::Glow); tm.box({}, {100, 100, 12}, Quat(), {.08f, .45f, .8f}, 8);
-	Mesh& bt = L(LM_Button, Mat::Prop); bt.cyl({0, 0, -10}, {0, 0, 9}, 84, 78, 28, {.4f, .38f, .35f}); bt.cyl({0, 0, 9}, {0, 0, 24}, 60, 56, 28, {.05f, .4f, .85f});
-	Mesh& pd = L(LM_Pad, Mat::Prop); pd.cyl({0, 0, -10}, {0, 0, 10}, 88, 80, 28, {.22f, .22f, .26f}); for (int i = 0; i < 24; i++) { float a = float(i) * .7f, b = a + .7f; pd.cyl({std::cos(a) * 40, std::sin(a) * 40, 10 + float(i) * .9f}, {std::cos(b) * 40, std::sin(b) * 40, 10.9f + float(i) * .9f}, 5, 5, 6, {.7f, .7f, .74f}); } pd.cyl({0, 0, 32}, {0, 0, 40}, 70, 66, 28, {.95f, .45f, .05f});
+	Mesh& bt = L(LM_Button, Mat::Detail); bt.surface = layer::Metal; bt.cyl({0, 0, -10}, {0, 0, 9}, 84, 78, 28, {.4f, .38f, .35f}); bt.cyl({0, 0, 9}, {0, 0, 24}, 60, 56, 28, {.05f, .4f, .85f});
+	Mesh& pd = L(LM_Pad, Mat::Detail); pd.surface = layer::Metal; pd.cyl({0, 0, -10}, {0, 0, 10}, 88, 80, 28, {.22f, .22f, .26f}); for (int i = 0; i < 24; i++) { float a = float(i) * .7f, b = a + .7f; pd.cyl({std::cos(a) * 40, std::sin(a) * 40, 10 + float(i) * .9f}, {std::cos(b) * 40, std::sin(b) * 40, 10.9f + float(i) * .9f}, 5, 5, 6, {.7f, .7f, .74f}); } pd.cyl({0, 0, 32}, {0, 0, 40}, 70, 66, 28, {.95f, .45f, .05f});
 	auto ring = [](Mesh& m, float r0, float r1, float z, int n, Col c) { for (int i = 0; i < n; i++) { float a = 2 * kPi * float(i) / float(n), b = 2 * kPi * float(i + 1) / float(n); m.quad({std::cos(a) * r0, std::sin(a) * r0, 0}, {std::cos(a) * r1, std::sin(a) * r1, z}, {std::cos(b) * r1, std::sin(b) * r1, z}, {std::cos(b) * r0, std::sin(b) * r0, 0}, c); } };
 	ring(L(LM_Ring, Mat::Glow), 1.05f, .95f, 35, 64, {1, .35f, .05f}); Mesh in; ring(in, .85f, .95f, 35, 64, {1, .5f, .1f}); library[LM_Ring].add(in, Xf{});
-	ring(L(LM_Shadow, Mat::Prop), 34, 28, 0, 28, {.02f, .02f, .03f}); // aro de aterrizaje
+	ring(L(LM_Shadow, Mat::Detail), 34, 28, 0, 28, {.02f, .02f, .03f}); // aro de aterrizaje
 	for (Vtx& v : library[LM_Shadow].v) v.n = {0, 0, 1};
 	if (cross(library[LM_Shadow].v[1].p - library[LM_Shadow].v[0].p, library[LM_Shadow].v[2].p - library[LM_Shadow].v[0].p).z < 0) for (size_t i = 0; i < library[LM_Shadow].t.size(); i += 3) std::swap(library[LM_Shadow].t[i], library[LM_Shadow].t[i + 1]);
 }

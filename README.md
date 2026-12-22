@@ -2,6 +2,13 @@
 
 Plataformas 3D para **Unreal Engine 5** en **Linux**. Hera, una foxterrier de pelo duro que camina sobre dos patas, recorre una isla volcánica para recuperar 8 huesos dorados y rescatar a 5 cachorros.
 
+![Hera en la aldea con las nuevas texturas](Docs/texturas.png)
+
+*Vista previa en Blender con las mallas del juego y las texturas nuevas. La iluminación y los materiales son aproximados.*
+
+<details>
+<summary>Renders anteriores de la isla</summary>
+
 ![Aldea](Docs/aldea.png)
 
 | | |
@@ -9,9 +16,9 @@ Plataformas 3D para **Unreal Engine 5** en **Linux**. Hera, una foxterrier de pe
 | ![Hera](Docs/hera.png) | ![Rey Cangrejo](Docs/jefe.png) |
 | ![Islas del cielo](Docs/cielo.png) | ![Naufragio](Docs/naufragio.png) |
 
-> **Estado:** el núcleo del juego está probado, pero la capa de Unreal todavía no se ha compilado ni ejecutado con el motor real.
+</details>
 
-*Las imágenes son renders de Blender con la geometría real del juego, no capturas de Unreal: allí se añaden Lumen, nubes volumétricas, oleaje y viento.*
+> **Estado:** el núcleo del juego está probado, pero la capa de Unreal todavía no se ha compilado ni ejecutado con el motor real.
 
 ## Jugar
 
@@ -25,6 +32,25 @@ UE_ROOT=/ruta/a/UnrealEngine Scripts/jugar.sh
 La primera vez compila el código, genera los materiales y compila sombreadores, así que tarda bastante. Para crear un ejecutable que no necesite Unreal: `UE_ROOT=... Scripts/empaquetar.sh` (queda en `Dist/`).
 
 Hace falta una GPU con Vulkan y SM6. Si va lento, prueba `Scripts/jugar.sh -windowed -ResX=1280 -ResY=720` o baja la calidad desde la consola (`º` o `~`): `sg.GlobalIlluminationQuality 1`, `sg.ShadowQuality 1`.
+
+## Texturas
+
+Los seis PNG de `Texturas/` ya están incluidos. Al jugar o empaquetar, el editor los importa en `Content/Materials/` y genera los ocho materiales. Los cambios en los PNG o en `Scripts/generar_materiales.py` se aplican al volver a ejecutar `Scripts/jugar.sh` o `Scripts/empaquetar.sh`.
+
+Cada canal es una máscara lineal. Los colores proceden de las mallas y el material ajusta el detalle de cada superficie.
+
+| Mapa | Rojo | Verde | Azul |
+|---|---|---|---|
+| T_Suelo | Arena y caminos | Hierba | Roca volcánica |
+| T_Objetos | Madera | Piedra | Corteza |
+| T_Fibras | Pelaje | Tela | Nervios de las hojas |
+| T_Detalles | Caparazón | Galleta | Metal cepillado |
+| T_Luz | Lava | Ondas de luz | Chispas |
+| T_Agua | Pendiente X | Pendiente Y | Espuma |
+
+Las coordenadas se calculan al crear cada malla. La proyección triplanar combina las vistas desde los tres ejes para cubrir también las paredes y sigue a Hera durante las animaciones. Las hojas usan coordenadas de la base a la punta.
+
+Para recrear los PNG originales, ejecuta `python3 Scripts/generar_texturas.py` con NumPy, SciPy y Pillow. Este paso es opcional y sobrescribe los seis PNG.
 
 ## Controles
 

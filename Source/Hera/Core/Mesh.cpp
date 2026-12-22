@@ -6,7 +6,7 @@ namespace hera {
 void Mesh::tri(V3 a, V3 b, V3 c, Col col, float wa, float wb, float wc) {
 	V3 n = norm(cross(b - a, c - a));
 	int k = int(v.size());
-	v.push_back({a, n, col, wa}); v.push_back({b, n, col, wb}); v.push_back({c, n, col, wc});
+	v.push_back({a, n, col, wa, surface}); v.push_back({b, n, col, wb, surface}); v.push_back({c, n, col, wc, surface});
 	t.insert(t.end(), {k, k + 1, k + 2});
 }
 void Mesh::quad(V3 a, V3 b, V3 c, V3 d, Col col) { tri(a, b, c, col); tri(a, c, d, col); }
@@ -14,7 +14,7 @@ void Mesh::quad(V3 a, V3 b, V3 c, V3 d, Col col) { tri(a, b, c, col); tri(a, c, 
 void Mesh::add(const Mesh& m, const Xf& x, Col k) {
 	int o = int(v.size());
 	v.reserve(v.size() + m.v.size()); t.reserve(t.size() + m.t.size());
-	for (const Vtx& q : m.v) v.push_back({x.apply(q.p), x.q.rot(q.n), {q.c.r * k.r, q.c.g * k.g, q.c.b * k.b}, q.a});
+	for (const Vtx& q : m.v) v.push_back({x.apply(q.p), x.q.rot(q.n), {q.c.r * k.r, q.c.g * k.g, q.c.b * k.b}, q.a, q.surface});
 	for (int i : m.t) t.push_back(i + o);
 }
 
@@ -48,7 +48,7 @@ void Mesh::cyl(V3 A, V3 B, float r0, float r1, int seg, Col col, bool caps) {
 	for (int i = 0; i <= seg; i++) {
 		float a = 2 * kPi * float(i) / float(seg);
 		V3 o = u * std::cos(a) + w * std::sin(a), n = norm(o + d * sl);
-		v.push_back({A + o * r0, n, col, 0}); v.push_back({B + o * r1, n, col, 0});
+		v.push_back({A + o * r0, n, col, 0, surface}); v.push_back({B + o * r1, n, col, 0, surface});
 	}
 	for (int i = 0; i < seg; i++) { int q = k + i * 2; t.insert(t.end(), {q, q + 2, q + 1, q + 1, q + 2, q + 3}); }
 	if (!caps) return;
@@ -66,7 +66,7 @@ void Mesh::ball(V3 c, V3 r, int seg, Col col, float rough, float seed) {
 		V3 d(std::sin(th) * std::cos(ph), std::sin(th) * std::sin(ph), std::cos(th));
 		if (j == 0 || j == rows) d = {0, 0, j == 0 ? 1.f : -1.f};
 		float m = 1 + rough * fbm(d * 2.2f + V3(seed, seed * 2, seed * 3), 3) * 2;
-		v.push_back({c + d * r * m, norm({d.x / r.x, d.y / r.y, d.z / r.z}), shade(col, 1 + rough * noise(d * 5 + V3(seed, 0, 0))), 0});
+		v.push_back({c + d * r * m, norm({d.x / r.x, d.y / r.y, d.z / r.z}), shade(col, 1 + rough * noise(d * 5 + V3(seed, 0, 0))), 0, surface});
 	}
 	size_t t0 = t.size();
 	for (int j = 0; j < rows; j++) for (int i = 0; i < seg; i++) {

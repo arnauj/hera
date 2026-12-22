@@ -1,4 +1,6 @@
 """Crea los materiales de /Game/Materials. Lo ejecuta Scripts/jugar.sh con el editor de Unreal."""
+from pathlib import Path
+
 import unreal
 
 mel = unreal.MaterialEditingLibrary
@@ -24,19 +26,34 @@ BLEND = Enum(unreal.BlendMode)
 LIGHTING = Enum(unreal.TranslucencyLightingMode)
 FOLDER = "/Game/Materials"
 
-# Ruido de valor en 2D, como métodos de un struct (un nodo Custom no admite funciones sueltas).
-NOISE = """
-struct FHera {
-  float H(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x * 7.13 + p.y); }
-  float N(float2 p) { float2 i = floor(p), f = p - i; f = f * f * (3 - 2 * f);
-    return lerp(lerp(H(i), H(i + float2(1, 0)), f.x), lerp(H(i + float2(0, 1)), H(i + float2(1, 1)), f.x), f.y); }
-  float F(float2 p) { return N(p) * 0.55 + N(p * 2.7 + 11) * 0.3 + N(p * 6.1 + 23) * 0.15; }
-} R;
-"""
+SOURCE = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())) / "Texturas"
+
+
+def import_masks():
+    """Importa los PNG como datos lineales, sin detección de normales ni conversión sRGB."""
+    masks = {}
+    for name in ("Suelo", "Objetos", "Fibras", "Detalles", "Luz", "Agua"):
+        task = unreal.AssetImportTask()
+        task.set_editor_property("filename", str(SOURCE / f"T_{name}.png"))
+        task.set_editor_property("destination_path", FOLDER)
+        task.set_editor_property("automated", True)
+        task.set_editor_property("replace_existing", True)
+        task.set_editor_property("replace_existing_settings", True)
+        unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+        paths = task.get_editor_property("imported_object_paths")
+        if not paths:
+            raise RuntimeError(f"No se pudo importar T_{name}")
+        texture = unreal.EditorAssetLibrary.load_asset(paths[0])
+        texture.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_BC7)
+        texture.set_editor_property("srgb", False)
+        if not unreal.EditorAssetLibrary.save_loaded_asset(texture, only_if_is_dirty=False):
+            raise RuntimeError(f"No se pudo guardar T_{name}")
+        masks[name] = texture
+    return masks
 
 
 class Builder:
-    def __init__(self, name):
+    def __init__(self, name, mask):
         path = f"{FOLDER}/{name}"
         if unreal.EditorAssetLibrary.does_asset_exist(path):
             unreal.EditorAssetLibrary.delete_asset(path)
@@ -44,8 +61,13 @@ class Builder:
         self.m = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, FOLDER, unreal.Material, unreal.MaterialFactoryNew())
         self.color = self.node(unreal.MaterialExpressionVertexColor)
         self.pos = self.node(unreal.MaterialExpressionWorldPosition)
-        self.normal = self.node(unreal.MaterialExpressionVertexNormalWS)
         self.time = self.node(unreal.MaterialExpressionTime)
+        self.tex = self.node(unreal.MaterialExpressionTextureObject)
+        self.tex.set_editor_property("texture", masks[mask])
+        self.tex.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+        self.uv = self.node(unreal.MaterialExpressionTextureCoordinate)
+        self.zl = self.node(unreal.MaterialExpressionTextureCoordinate)
+        self.zl.set_editor_property("coordinate_index", 1)
 
     def node(self, cls, x=-900):
         self.y += 160
@@ -55,8 +77,8 @@ class Builder:
         for key, value in props.items():
             self.m.set_editor_property(key, value)
 
-    def hlsl(self, code, size, target, **inputs):
-        """Nodo Custom conectado a una propiedad. inputs: nombre=(nodo, salida)."""
+    def hlsl(self, code, size, target=None, **inputs):
+        """Crea un nodo Custom reutilizable y, si procede, lo conecta a una propiedad."""
         n = self.node(unreal.MaterialExpressionCustom, -400)
         n.set_editor_property("code", code)
         n.set_editor_property("output_type", getattr(OUTPUT, f"CMOT_FLOAT{size}"))
@@ -69,8 +91,42 @@ class Builder:
         for key, (src, out) in inputs.items():
             if not mel.connect_material_expressions(src, out, n, key):
                 raise RuntimeError(f"{self.name}: no se pudo conectar {key}")
-        if not mel.connect_material_property(n, "", target):
+        if target is not None and not mel.connect_material_property(n, "", target):
             raise RuntimeError(f"{self.name}: no se pudo conectar {target}")
+        return n, ""
+
+    def project(self, meters):
+        # UV0 y UV1.x forman la posición de reposo. UV2 guarda las normales al cuadrado.
+        weights = self.node(unreal.MaterialExpressionTextureCoordinate)
+        weights.set_editor_property("coordinate_index", 2)
+        return self.hlsl(f"""
+            float3 q = float3(UV, ZL.x) / {meters};
+            float3 w = float3(W, saturate(1 - W.x - W.y));
+            w *= w;
+            w /= max(0.001, w.x + w.y + w.z);
+            return Texture2DSample(Tex, TexSampler, q.yz).rgb * w.x
+                 + Texture2DSample(Tex, TexSampler, q.xz).rgb * w.y
+                 + Texture2DSample(Tex, TexSampler, q.xy).rgb * w.z;
+        """, 3, UV=(self.uv, ""), ZL=(self.zl, ""), W=(weights, ""), Tex=(self.tex, ""))
+
+    def vertex_normal(self):
+        # VertexNormalWS se evalúa en el sombreador de vértices.
+        normal = self.node(unreal.MaterialExpressionVertexNormalWS)
+        interpolator = self.node(unreal.MaterialExpressionVertexInterpolator)
+        if not mel.connect_material_expressions(normal, "", interpolator, ""):
+            raise RuntimeError(f"{self.name}: no se pudo interpolar la normal")
+        return interpolator, ""
+
+    def relief(self, height, cm):
+        # Gradiente sobre la superficie, sin necesitar tangentes en la malla procedural.
+        self.set(tangent_space_normal=False)
+        self.hlsl(f"""
+            float3 dx = ddx(P), dy = ddy(P);
+            float3 r1 = cross(dy, N), r2 = cross(N, dx);
+            float det = dot(dx, r1);
+            float3 grad = (ddx(H) * r1 + ddy(H) * r2) * sign(det) / max(abs(det), 0.00001);
+            return normalize(N - grad * {cm});
+        """, 3, MP.MP_NORMAL, H=height, N=self.vertex_normal(), P=(self.pos, ""))
 
     def const(self, value, target):
         n = self.node(unreal.MaterialExpressionConstant, -400)
@@ -89,26 +145,32 @@ def rgb(b):
 
 
 def terrain():
-    b = Builder("M_Terreno")
-    b.set(tangent_space_normal=False)
-    where = {"P": (b.pos, "")}
-    b.hlsl(NOISE + "float n = R.F(P.xy * 0.018 + P.z * 0.007), g = R.N(P.xy * 0.13 + P.z * 0.05);"
-           "return C * (0.72 + 0.42 * n + 0.2 * g);", 3, MP.MP_BASE_COLOR, **rgb(b), **where)
-    b.hlsl(NOISE + "float2 q = P.xy * 0.05 + P.z * 0.03; float e = 0.2, h = R.F(q);"
-           "return normalize(N + float3(h - R.F(q + float2(e, 0)), h - R.F(q + float2(0, e)), 0) * 1.3);", 3, MP.MP_NORMAL, N=(b.normal, ""), **where)
-    # La arena mojada junto al agua brilla.
-    b.hlsl("return lerp(0.35, 0.93, saturate((P.z - 4) / 40));", 1, MP.MP_ROUGHNESS, **where)
+    b = Builder("M_Terreno", "Suelo")
+    # El camino usa el mismo grano que la arena. La segunda escala disimula la repetición.
+    height = b.hlsl("""
+        float3 w = float3(saturate(1 - ZL.y - Rock), ZL.y, Rock);
+        return dot(lerp(Fine, Broad, 0.26), w);
+    """, 1, Fine=b.project(2.6), Broad=b.project(7.7), Rock=(b.color, "A"), ZL=(b.zl, ""))
+    b.hlsl("return C * (0.36 + 1.28 * H);", 3, MP.MP_BASE_COLOR, H=height, **rgb(b))
+    b.relief(height, 1.35)
+    b.hlsl("return lerp(0.33, 0.93, saturate((P.z - 4) / 40)) - 0.12 * (H - 0.5);",
+           1, MP.MP_ROUGHNESS, P=(b.pos, ""), H=height)
     b.const(0.3, MP.MP_SPECULAR)
     b.done()
 
 
 def foliage():
-    b = Builder("M_Follaje")
+    b = Builder("M_Follaje", "Fibras")
     b.set(two_sided=True, tangent_space_normal=False, shading_model=SHADING.MSM_TWO_SIDED_FOLIAGE)
     side = b.node(unreal.MaterialExpressionTwoSidedSign)
-    b.hlsl("return C;", 3, MP.MP_BASE_COLOR, **rgb(b))
-    b.hlsl("return C * float3(0.75, 0.8, 0.3);", 3, MP.MP_SUBSURFACE_COLOR, **rgb(b))
-    b.hlsl("return N * S;", 3, MP.MP_NORMAL, N=(b.normal, ""), S=(side, ""))  # la hierba comparte la normal del suelo por ambas caras
+    color = b.hlsl("""
+        bool sail = ZL.y > 0.5;
+        float2 coord = sail ? float2(UV.x, ZL.x) * 1.8 : UV;
+        float3 m = Texture2DSample(Tex, TexSampler, coord).rgb;
+        return C * (sail ? 0.62 + 0.76 * m.g : 0.33 + 1.34 * m.b);
+    """, 3, MP.MP_BASE_COLOR, UV=(b.uv, ""), ZL=(b.zl, ""), Tex=(b.tex, ""), **rgb(b))
+    b.hlsl("return Tint * float3(0.75, 0.8, 0.3);", 3, MP.MP_SUBSURFACE_COLOR, Tint=color)
+    b.hlsl("return N * S;", 3, MP.MP_NORMAL, N=b.vertex_normal(), S=(side, ""))
     b.const(0.75, MP.MP_ROUGHNESS)
     b.const(0.25, MP.MP_SPECULAR)
     b.hlsl("float g = sin(T * 0.7 + P.x * 0.0011 + P.y * 0.0007) * 0.5 + 0.7, s = sin(T * 2.3 + P.x * 0.012 + P.y * 0.009), f = sin(T * 6.1 + P.x * 0.05);"
@@ -118,60 +180,95 @@ def foliage():
 
 
 def prop():
-    b = Builder("M_Objeto")
-    b.hlsl(NOISE + "float n = R.F(P.xy * 0.03 + P.z * 0.041) + 0.5 * R.N(P.xy * 0.004 + P.z * 0.15); return C * (0.78 + 0.34 * n);", 3, MP.MP_BASE_COLOR, P=(b.pos, ""), **rgb(b))
-    b.const(0.62, MP.MP_ROUGHNESS)
+    b = Builder("M_Objeto", "Objetos")
+    height = b.hlsl("return ZL.y < 0.5 ? M.r : (ZL.y < 1.5 ? M.g : M.b);",
+                    1, M=b.project(1.75), ZL=(b.zl, ""))
+    b.hlsl("return C * (0.33 + 1.34 * H);", 3, MP.MP_BASE_COLOR, H=height, **rgb(b))
+    b.hlsl("return (ZL.y < 0.5 ? 0.74 : 0.92) - 0.19 * H;", 1, MP.MP_ROUGHNESS, H=height, ZL=(b.zl, ""))
+    b.relief(height, 0.85)
+    b.done()
+
+
+def detail():
+    b = Builder("M_Detalle", "Detalles")
+    height = b.hlsl("""
+        if (ZL.y < 0.5) return M.r;
+        if (ZL.y < 1.5) return M.g;
+        return ZL.y < 2.5 ? M.b : 0.5;
+    """, 1, M=b.project(0.56), ZL=(b.zl, ""))
+    b.hlsl("return C * (1 + (H - 0.5) * (ZL.y < 1.5 ? 1.1 : 0.42));",
+           3, MP.MP_BASE_COLOR, H=height, ZL=(b.zl, ""), **rgb(b))
+    b.hlsl("return ZL.y > 1.5 && ZL.y < 2.5 ? 0.78 : 0.0;", 1, MP.MP_METALLIC, ZL=(b.zl, ""))
+    b.hlsl("""
+        if (ZL.y > 2.5) return 0.12;
+        float r = ZL.y < 0.5 ? 0.40 : (ZL.y < 1.5 ? 0.86 : 0.28);
+        return r + (0.5 - H) * 0.25;
+    """, 1, MP.MP_ROUGHNESS, H=height, ZL=(b.zl, ""))
     b.done()
 
 
 def fur():
-    b = Builder("M_Pelo")
+    b = Builder("M_Pelo", "Fibras")
     b.set(shading_model=SHADING.MSM_CLOTH)
-    b.hlsl("return C;", 3, MP.MP_BASE_COLOR, **rgb(b))
-    b.hlsl("return C * 0.6 + 0.08;", 3, MP.MP_SUBSURFACE_COLOR, **rgb(b))
-    if hasattr(MP, "MP_CUSTOM_DATA0"):  # intensidad del brillo de tela
-        b.const(0.5, MP.MP_CUSTOM_DATA0)
-    # Trufa y pupilas son casi negras: que brillen como algo húmedo.
-    b.hlsl("return dot(C, 1) < 0.045 ? 0.12 : 0.78;", 1, MP.MP_ROUGHNESS, **rgb(b))
+    color = b.hlsl("""
+        if (ZL.y > 1.5) return C;
+        return C * (0.45 + 1.1 * (ZL.y < 0.5 ? M.r : M.g));
+    """, 3, MP.MP_BASE_COLOR, M=b.project(0.30), ZL=(b.zl, ""), **rgb(b))
+    b.hlsl("return Tint * 0.6 + 0.08;", 3, MP.MP_SUBSURFACE_COLOR, Tint=color)
+    if hasattr(MP, "MP_CUSTOM_DATA0"):
+        b.hlsl("return ZL.y > 1.5 ? 0.0 : 0.5;", 1, MP.MP_CUSTOM_DATA0, ZL=(b.zl, ""))
+    b.hlsl("return ZL.y > 1.5 ? 0.12 : 0.78;", 1, MP.MP_ROUGHNESS, ZL=(b.zl, ""))
     b.done()
 
 
 def gold():
-    b = Builder("M_Oro")
-    b.hlsl("return C;", 3, MP.MP_BASE_COLOR, **rgb(b))
+    b = Builder("M_Oro", "Detalles")
+    metal = b.project(0.7)
+    b.hlsl("return C * (0.75 + 0.5 * M.b);", 3, MP.MP_BASE_COLOR, M=metal, **rgb(b))
     b.hlsl("return C * (0.25 + 0.2 * sin(T * 3));", 3, MP.MP_EMISSIVE_COLOR, T=(b.time, ""), **rgb(b))
     b.const(1.0, MP.MP_METALLIC)
-    b.const(0.22, MP.MP_ROUGHNESS)
+    b.hlsl("return 0.1 + M.b * 0.24;", 1, MP.MP_ROUGHNESS, M=metal)
     b.done()
 
 
 def glow():
-    b = Builder("M_Brillo")
+    b = Builder("M_Brillo", "Luz")
     b.hlsl("return C;", 3, MP.MP_BASE_COLOR, **rgb(b))
-    b.hlsl("return C * 14;", 3, MP.MP_EMISSIVE_COLOR, **rgb(b))
+    b.hlsl("""
+        float pulse = sin(T * 2.0 + M.g * 6.28);
+        if (ZL.y < 0.5) return C * (2 + 11 * M.g + 1.5 * pulse);
+        if (ZL.y < 1.5) return C * float3(1, 0.25 + M.r, M.r) * (1 + 20 * M.r * M.r + pulse);
+        return C * (4 + 16 * M.b);
+    """, 3, MP.MP_EMISSIVE_COLOR, M=b.project(1.3), ZL=(b.zl, ""), T=(b.time, ""), **rgb(b))
     b.done()
 
 
 def water():
-    b = Builder("M_Agua")
+    b = Builder("M_Agua", "Agua")
     b.set(blend_mode=BLEND.BLEND_TRANSLUCENT, tangent_space_normal=False, two_sided=True,
           translucency_lighting_mode=LIGHTING.TLM_SURFACE_PER_PIXEL_LIGHTING, screen_space_reflections=True)
     common = {"P": (b.pos, ""), "T": (b.time, "")}
-    depth = {"D": (b.color, "A")}  # 0 en la orilla, 1 en mar abierto
-    foam = NOISE + "float n = R.F(P.xy * 0.022 + float2(T * 0.25, -T * 0.18)); float w = 0.10 + 0.045 * sin(T * 1.1 + P.x * 0.002);"\
-        "float f = saturate((w - D) * 14) * smoothstep(0.42, 0.62, n + (w - D));"
-    b.hlsl(foam + "return lerp(C, float3(0.92, 0.97, 1), f);", 3, MP.MP_BASE_COLOR, **rgb(b), **common, **depth)
-    b.hlsl(foam + "return max(lerp(0.38, 0.97, saturate(D * 1.4)), f * 0.95);", 1, MP.MP_OPACITY, **common, **depth)
-    b.hlsl(NOISE + "float2 a = P.xy * 0.006 + T * float2(0.35, 0.2), c = P.xy * 0.017 - T * float2(0.3, 0.42); float e = 0.15;"
-           "float2 g = float2(R.F(a + float2(e, 0)) - R.F(a - float2(e, 0)), R.F(a + float2(0, e)) - R.F(a - float2(0, e)))"
-           " + 0.6 * float2(R.F(c + float2(e, 0)) - R.F(c - float2(e, 0)), R.F(c + float2(0, e)) - R.F(c - float2(0, e)));"
-           "float fade = saturate(1 - length(P.xy) / 90000); return normalize(float3(-g * 0.75 * fade, 1));", 3, MP.MP_NORMAL, **common)
+    depth = {"D": (b.color, "A")}
+    waves = b.hlsl("""
+        float3 a = Texture2DSample(Tex, TexSampler, P.xy / 830 + T * float2(0.041, 0.016)).rgb;
+        float3 b = Texture2DSample(Tex, TexSampler, P.yx / 345 - T * float2(0.024, 0.049)).grb;
+        return lerp(a, b, 0.4);
+    """, 3, Tex=(b.tex, ""), **common)
+    foam = b.hlsl("""
+        float w = 0.10 + 0.045 * sin(T * 1.1 + P.x * 0.002);
+        return saturate((w - D) * 14) * smoothstep(0.43, 0.72, Waves.b + w - D);
+    """, 1, Waves=waves, **common, **depth)
+    b.hlsl("return lerp(C, float3(0.92, 0.97, 1), F.xxx);", 3, MP.MP_BASE_COLOR, F=foam, **rgb(b))
+    b.hlsl("return max(lerp(0.38, 0.97, saturate(D * 1.4)), F * 0.95);", 1, MP.MP_OPACITY, F=foam, **depth)
+    b.hlsl("return normalize(float3((Waves.rg - 0.5) * 0.85 * saturate(1 - length(P.xy) / 90000), 1));",
+           3, MP.MP_NORMAL, Waves=waves, P=(b.pos, ""))
     b.hlsl("return float3(0, 0, D * (5 * sin(T * 1.2 + P.x * 0.004) + 4 * sin(T * 0.9 + P.y * 0.0053 + P.x * 0.0017)));", 3, MP.MP_WORLD_POSITION_OFFSET, **common, **depth)
-    b.const(0.06, MP.MP_ROUGHNESS)
+    b.hlsl("return 0.06 + 0.45 * F;", 1, MP.MP_ROUGHNESS, F=foam)
     b.const(0.5, MP.MP_SPECULAR)
     b.done()
 
 
-for make in (terrain, foliage, prop, fur, gold, glow, water):
+masks = import_masks()
+for make in (terrain, foliage, prop, detail, fur, gold, glow, water):
     make()
 unreal.log("HERA: materiales listos")

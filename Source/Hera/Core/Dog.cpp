@@ -104,7 +104,7 @@ void Dog::build() {
 		bind_.add(m, Xf{});
 		while (skin_.size() < bind_.v.size()) skin_.push_back(Skin{{bone, 0, 0, 0}, {1, 0, 0, 0}});
 	};
-	Mesh face;
+	Mesh face; face.surface = layer::Face;
 	face.ball({38, 0, 97}, {3.6f, 4.4f, 3.4f}, 16, {.012f, .011f, .012f}); // trufa
 	for (float s : {-1.f, 1.f}) {
 		face.ball({13.2f, s * 6.6f, 102.6f}, {3.8f, 4.2f, 5.0f}, 18, {.9f, .9f, .88f});
@@ -113,7 +113,7 @@ void Dog::build() {
 		face.ball({17.4f, s * 7.2f - .9f, 104.2f}, {.5f, .8f, .8f}, 8, {1, 1, 1});
 	}
 	rigid(face, B_HEAD);
-	Mesh scarf; // pañuelo rojo de exploradora
+	Mesh scarf; scarf.surface = layer::Scarf; // pañuelo rojo de exploradora
 	for (int i = 0; i < 22; i++) {
 		auto P = [](int k, float r1, float z) { float a = 2 * kPi * float(k) / 22; return V3(1.5f + std::cos(a) * r1, std::sin(a) * r1, z + std::cos(a) * -1.5f); };
 		Col c = shade(kRed, i % 2 ? 1.f : .82f);

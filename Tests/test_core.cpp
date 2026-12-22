@@ -146,6 +146,47 @@ static bool caos(Bot& b) { // mandos aleatorios: nunca atraviesa el suelo, ni Na
 	}
 	return true;
 }
+static bool texturas(Bot& b) {
+	bool sand = false, grass = false, rock = false;
+	bool seen[int(Mat::COUNT)][4] = {};
+	auto checkMesh = [&](const Mesh& m) {
+		if (m.mat == Mat::Ground) {
+			for (const Vtx& v : m.v) {
+				CHECK(v.surface >= 0 && v.a >= 0 && v.surface + v.a <= 1.00001f);
+				sand |= v.surface + v.a < .01f;
+				grass |= v.surface > .99f;
+				rock |= v.a > .99f;
+			}
+			return true;
+		}
+		// Un triángulo no puede interpolar entre dos índices de textura.
+		for (size_t i = 0; i < m.t.size(); i += 3) {
+			float k = m.v[size_t(m.t[i])].surface;
+			CHECK(k >= 0 && k <= 3 && k == std::floor(k));
+			CHECK(k == m.v[size_t(m.t[i+1])].surface && k == m.v[size_t(m.t[i+2])].surface);
+			seen[int(m.mat)][int(k)] = true;
+		}
+		return true;
+	};
+	for (const Mesh& m : b.g.world.meshes) CHECK(checkMesh(m));
+	for (const Mesh& m : b.g.library) CHECK(checkMesh(m));
+	CHECK(checkMesh(b.g.partSolid) && checkMesh(b.g.partGlow));
+	CHECK(sand && grass && rock);
+	for (Mat mat : {Mat::Prop, Mat::Glow, Mat::Detail}) {
+		CHECK(seen[int(mat)][0] && seen[int(mat)][1] && seen[int(mat)][2]);
+	}
+	CHECK(seen[int(Mat::Detail)][int(layer::Glass)]);
+	CHECK(seen[int(Mat::Foliage)][int(layer::Leaf)] && seen[int(Mat::Foliage)][int(layer::Sail)]);
+	// Al hornear los cachorros y al animar a Hera deben conservarse las tres superficies.
+	const auto& puppy = b.g.library[LM_Puppy0].v;
+	b.g.dog.animate(PoseIn{Anim::Run}, 0);
+	CHECK(checkMesh(b.g.dog.mesh));
+	CHECK(puppy.size() == b.g.dog.mesh.v.size());
+	for (size_t i = 0; i < puppy.size(); i++) CHECK(puppy[i].surface == b.g.dog.mesh.v[i].surface);
+	CHECK(seen[int(Mat::Fur)][0] && seen[int(Mat::Fur)][1] && seen[int(Mat::Fur)][2]);
+	return true;
+}
+
 static bool mallas(Bot& b) { // orientación hacia fuera y dog con normales válidas
 	auto chk = [](const Mesh& m) { size_t bad = 0; for (size_t i = 0; i < m.t.size(); i += 3) { const Vtx &p = m.v[size_t(m.t[i])], &q = m.v[size_t(m.t[i + 1])], &r = m.v[size_t(m.t[i + 2])]; if (dot(cross(q.p - p.p, r.p - p.p), p.n + q.n + r.n) < -1e-2f) bad++; } return float(bad) / float(m.t.size() / 3); };
 	for (size_t i = 0; i < b.g.world.meshes.size(); i++) if (b.g.world.meshes[i].mat != Mat::Foliage) { float f = chk(b.g.world.meshes[i]); if (f > .02f) { printf("   malla %zu mat %d: %.3f invertida\n", i, int(b.g.world.meshes[i].mat), f); CHECK(false); } }
@@ -154,7 +195,7 @@ static bool mallas(Bot& b) { // orientación hacia fuera y dog con normales vál
 }
 
 int main(int argc, char** argv) {
-	struct T { const char* n; bool (*f)(Bot&); } ts[] = {{"camino", camino}, {"cumbre", cumbre}, {"cielo", cielo}, {"laguna", laguna}, {"ruinas", ruinas}, {"naufragio", naufragio}, {"cachorros", cachorros}, {"galletas", galletas}, {"jefe", jefe}, {"camara", camara}, {"partida", partida}, {"caos", caos}, {"mallas", mallas}};
+	struct T { const char* n; bool (*f)(Bot&); } ts[] = {{"camino", camino}, {"cumbre", cumbre}, {"cielo", cielo}, {"laguna", laguna}, {"ruinas", ruinas}, {"naufragio", naufragio}, {"cachorros", cachorros}, {"galletas", galletas}, {"jefe", jefe}, {"camara", camara}, {"partida", partida}, {"caos", caos}, {"mallas", mallas}, {"texturas", texturas}};
 	int bad = 0, ran = 0;
 	for (T& t : ts) { if (argc > 1 && std::strcmp(argv[1], t.n)) continue; auto b = std::make_unique<Bot>(); bool ok = t.f(*b); printf("%s %s\n", ok ? "OK   " : "FALLA", t.n); bad += !ok; ran++; }
 	return bad || !ran;

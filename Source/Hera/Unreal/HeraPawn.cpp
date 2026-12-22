@@ -30,7 +30,7 @@ namespace
 	FQuat ToUE(const hera::Quat& Q) { return FQuat(Q.x, Q.y, Q.z, Q.w); }
 
 	// Mismo orden que hera::Mat. Los crea Scripts/generar_materiales.py.
-	const TCHAR* const MaterialNames[] = { TEXT("M_Terreno"), TEXT("M_Follaje"), TEXT("M_Objeto"), TEXT("M_Pelo"), TEXT("M_Oro"), TEXT("M_Brillo"), TEXT("M_Agua") };
+	const TCHAR* const MaterialNames[] = { TEXT("M_Terreno"), TEXT("M_Follaje"), TEXT("M_Objeto"), TEXT("M_Pelo"), TEXT("M_Oro"), TEXT("M_Brillo"), TEXT("M_Agua"), TEXT("M_Detalle") };
 	static_assert(UE_ARRAY_COUNT(MaterialNames) == static_cast<int32>(hera::Mat::COUNT), "Falta un material");
 }
 
@@ -126,8 +126,8 @@ void AHeraPawn::BeginPlay()
 		InstanceMeshes.Add(MakeMesh(Game->library[static_cast<size_t>(I.mesh)], I.mesh != hera::LM_Shadow && I.mesh != hera::LM_Ring));
 	}
 	DogMesh = MakeMesh(Game->dog.mesh, true);
-	ParticleMeshes.Add(MakeMesh(Game->partSolid, false));
-	ParticleMeshes.Add(MakeMesh(Game->partGlow, false));
+	ParticleMeshes.Add(MakeMesh(Game->partSolid, false, true));
+	ParticleMeshes.Add(MakeMesh(Game->partGlow, false, true));
 
 	Wave = NewObject<USoundWaveProcedural>(this);
 	Wave->SetSampleRate(hera::Synth::kRate);
@@ -175,7 +175,7 @@ void AHeraPawn::SaveGame()
 	FFileHelper::SaveStringToFile(FString(UTF8_TO_TCHAR(Game->save().c_str())), *SavePath());
 }
 
-UProceduralMeshComponent* AHeraPawn::MakeMesh(const hera::Mesh& Mesh, bool bShadow)
+UProceduralMeshComponent* AHeraPawn::MakeMesh(const hera::Mesh& Mesh, bool bShadow, bool bParticles)
 {
 	UProceduralMeshComponent* Comp = NewObject<UProceduralMeshComponent>(this);
 	Comp->SetMobility(EComponentMobility::Movable);
@@ -189,16 +189,32 @@ UProceduralMeshComponent* AHeraPawn::MakeMesh(const hera::Mesh& Mesh, bool bShad
 
 	const int32 Num = static_cast<int32>(Mesh.v.size());
 	TArray<FVector> P, N;
-	TArray<FVector2D> UV;
+	TArray<FVector2D> UV, HeightLayer, Weights;
 	TArray<FLinearColor> C;
 	TArray<FProcMeshTangent> T;
 	TArray<int32> Tri;
 	P.Reserve(Num); N.Reserve(Num); UV.Reserve(Num); C.Reserve(Num);
-	for (const hera::Vtx& V : Mesh.v)
+	HeightLayer.Reserve(Num); Weights.Reserve(Num);
+	for (int32 i = 0; i < Num; ++i)
 	{
+		const hera::Vtx& V = Mesh.v[static_cast<size_t>(i)];
 		P.Add(ToUE(V.p));
 		N.Add(ToUE(V.n));
-		UV.Add(FVector2D(V.p.x * 0.01, V.p.y * 0.01));
+		// Coordenadas locales en metros y pesos triplanares de la pose inicial.
+		// UpdateMesh conserva los UV al animar. Las partículas nacen con tamaño cero.
+		const hera::V3 Q = bParticles ? V.n * .05f : V.p * .01f;
+		if (Mesh.mat == hera::Mat::Foliage && V.surface == hera::layer::Leaf)
+		{
+			// Cada hoja es un triángulo independiente, con la punta en el tercer vértice.
+			static const FVector2D Blade[] = { {0, 0}, {1, 0}, {.5, 1} };
+			UV.Add(Blade[i % 3]);
+		}
+		else
+		{
+			UV.Add(FVector2D(Q.x, Q.y));
+		}
+		HeightLayer.Add(FVector2D(Q.z, V.surface));
+		Weights.Add(FVector2D(V.n.x * V.n.x, V.n.y * V.n.y));
 		C.Add(FLinearColor(V.c.r, V.c.g, V.c.b, V.a));
 	}
 	Tri.Reserve(static_cast<int32>(Mesh.t.size()));
@@ -209,7 +225,7 @@ UProceduralMeshComponent* AHeraPawn::MakeMesh(const hera::Mesh& Mesh, bool bShad
 		Tri.Add(Mesh.t[i + 2]);
 		Tri.Add(Mesh.t[i + 1]);
 	}
-	Comp->CreateMeshSection_LinearColor(0, P, Tri, N, UV, C, T, false);
+	Comp->CreateMeshSection_LinearColor(0, P, Tri, N, UV, HeightLayer, Weights, TArray<FVector2D>(), C, T, false);
 	Comp->SetMaterial(0, Materials[static_cast<int32>(Mesh.mat)]);
 	return Comp;
 }
