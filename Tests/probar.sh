@@ -11,4 +11,4 @@ for f in ../Source/Hera/Core/*.cpp test_core.cpp; do
 	if [ ! "$o" -nt "$f" ] || [ ! "$o" -nt "$HDR" ]; then echo "$f"; fi
 done | xargs -r -P "$(nproc)" -I{} sh -c '"$0" -std=c++20 -O2 -Wall -Wextra -Wshadow -Werror ${SAN:-} -I../Source/Hera/Core -c "$1" -o "$2/$(basename "$1" .cpp).o"' "$CXX" {} "$OUT"
 "$CXX" ${SAN:-} "$OUT"/*.o -o "$OUT/test_core"
-printf '%s\n' camino cumbre cielo laguna ruinas naufragio cachorros galletas jefe camara partida caos mallas | xargs -P "$(nproc)" -I{} "$OUT/test_core" {}
+printf '%s\n' camino cumbre cielo laguna ruinas naufragio cachorros galletas jefe camara partida caos mallas texturas | xargs -P "$(nproc)" -I{} "$OUT/test_core" {}

@@ -11,15 +11,31 @@ inline Col mix(Col a, Col b, float t) { return {lerpf(a.r, b.r, t), lerpf(a.g, b
 inline Col shade(Col a, float k) { return {a.r * k, a.g * k, a.b * k}; }
 
 // Cada valor corresponde a un material de /Game/Materials (ver HeraPawn.cpp).
-enum class Mat : int { Ground, Foliage, Prop, Fur, Gold, Glow, Water, COUNT };
+enum class Mat : int { Ground, Foliage, Prop, Fur, Gold, Glow, Water, Detail, COUNT };
 
-struct Vtx { V3 p, n; Col c; float a = 0; }; // a: peso del viento en Foliage
+// Canal de textura dentro de cada material (ver generar_materiales.py).
+namespace layer {
+constexpr float Sand = 0, Grass = 1; // Ground: mezcla continua. El alfa añade roca.
+constexpr float Wood = 0, Stone = 1, Bark = 2;
+constexpr float Leaf = 0, Sail = 1;
+constexpr float Hair = 0, Scarf = 1, Face = 2;
+constexpr float Shell = 0, Biscuit = 1, Metal = 2, Glass = 3;
+constexpr float Energy = 0, Lava = 1, Spark = 2;
+}
+
+struct Vtx {
+	V3 p, n;
+	Col c;
+	float a = 0; // viento (Foliage), profundidad (Water) o roca (Ground)
+	float surface = 0;
+};
 
 struct Mesh {
 	std::vector<Vtx> v;
 	std::vector<int> t; // cross(b-a, c-a) apunta hacia fuera
 	Mat mat = Mat::Prop;
 	bool shadow = true;
+	float surface = 0; // para las próximas primitivas
 
 	void tri(V3 a, V3 b, V3 c, Col col, float wa = 0, float wb = 0, float wc = 0);
 	void quad(V3 a, V3 b, V3 c, V3 d, Col col);

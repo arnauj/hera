@@ -34,7 +34,7 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-	UProceduralMeshComponent* MakeMesh(const hera::Mesh& Mesh, bool bShadow);
+	UProceduralMeshComponent* MakeMesh(const hera::Mesh& Mesh, bool bShadow, bool bParticles = false);
 	void UpdateMesh(UProceduralMeshComponent* Comp, const hera::Mesh& Mesh, bool bColors);
 	void ReadInput(float DeltaSeconds, hera::Input& Out);
 	void SyncScene();
