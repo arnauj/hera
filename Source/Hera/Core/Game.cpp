@@ -1,6 +1,7 @@
 #include "Game.h"
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <sstream>
 
 namespace hera {
@@ -11,6 +12,8 @@ constexpr float kRun = 820, kSprint = 1360, kAccel = 5200, kAirAccel = 2300, kGr
 constexpr float kJump[3] = {890, 1030, 1330};
 constexpr float kBackflip = 1360, kLongUp = 780, kLongFwd = 1320, kKickUp = 1010, kKickOut = 620, kPoundJump = 1480, kPadUp = 2450;
 constexpr float kHoverTime = 1.15f, kWalkable = .68f, kStep = 32, kTimed = 16;
+// Vuelo con las alas de Ícaro
+constexpr float kFlapUp = 720, kFlapGrav = 1500, kCruise = 1000, kFastCruise = 1350, kDiveFall = 1750, kDiveFwd = 2100, kSunZ = 5000, kHoopR = 215;
 constexpr float kCrabR = 48, kTrailLife = .42f, kPrintLife = .9f;
 const Col kDust{.75f, .66f, .5f}, kSpark{1, .7f, .15f}, kFoam{.8f, .92f, 1};
 const char* const kBoneNames[Game::kBones] = {"Cumbre del volcán", "Islas del cielo", "La manada reunida", "Galletera mayor", "Carrera en la laguna", "Paredes gemelas", "Vigía del naufragio", "El Rey Cangrejo"};
@@ -31,6 +34,8 @@ void Game::init(const std::string& s) {
 		for (int i = 0; i < kBones; i++) boneGot[i] = a[size_t(i)] == '1';
 		for (int i = 0; i < kPuppies; i++) puppyGot[i] = b[size_t(i)] == '1';
 		for (size_t i = 0; i < got_.size(); i++) got_[i] = c[i] == '1';
+		std::string w; float lap = 0; // campos añadidos después: las partidas antiguas no los traen
+		if (is >> w && w == "ALAS") { wings = true; if (is >> lap && lap > 0 && lap < 9999) bestLap = lap; }
 	}
 	if (puppyCount() == kPuppies) boneOut[2] = true;
 	if (biscuitCount() >= kGoalBiscuits) boneOut[3] = true;
@@ -54,6 +59,7 @@ std::string Game::save() const {
 	for (bool b : boneGot) s += b ? '1' : '0';
 	s += ' '; for (bool b : puppyGot) s += b ? '1' : '0';
 	s += ' '; for (bool b : got_) s += b ? '1' : '0';
+	if (wings) { char t[24]; std::snprintf(t, sizeof t, " ALAS %d", int(bestLap + .5f)); s += t; }
 	return s;
 }
 
@@ -87,7 +93,7 @@ void Game::tick(float dt, const Input& in, bool je, bool se, bool ce, bool be) {
 		s.delta = s.c.z == 0 ? V3() : np - s.c; s.c = np;
 	}
 	movePlayer(dt, in, je, se, ce, be);
-	things(dt); bossTick(dt);
+	things(dt); sky(dt); bossTick(dt);
 	msgT_ -= dt; banT_ -= dt;
 	if (mode == Mode::Ending) { endT_ += dt; if (std::fmod(endT_, .45f) < dt && endT_ < 40) { float a = rng_.range(0, 6.28f); burst(world.village + V3(std::cos(a) * 700, std::sin(a) * 700, rng_.range(500, 1000)), 34, {rng_.range(.3f, 1), rng_.range(.2f, 1), rng_.range(.2f, 1)}, 520, 11, true, 300); } }
 }
@@ -95,7 +101,7 @@ void Game::tick(float dt, const Input& in, bool je, bool se, bool ce, bool be) {
 // ---------------------------------------------------------------- Movimiento
 void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce, bool be) {
 	Player& P = pl;
-	for (float* t : {&P.coyote, &P.buffer, &P.spinT, &P.spinCd, &P.invuln, &P.chainT, &P.poundStun, &P.poundBoost, &P.noCtrl, &P.biteT, &P.biteCd, &P.wallT, &P.celebrate}) *t = std::max(0.f, *t - dt);
+	for (float* t : {&P.coyote, &P.buffer, &P.spinT, &P.spinCd, &P.invuln, &P.chainT, &P.poundStun, &P.poundBoost, &P.noCtrl, &P.biteT, &P.biteCd, &P.flapCd, &P.swoop, &P.wallT, &P.celebrate}) *t = std::max(0.f, *t - dt);
 	if (P.grounded && P.ground >= 0) P.p += world.solids[size_t(P.ground)].delta;
 	V3 f = fwd(camYaw), r(-f.y, f.x, 0), wish = f * in.my + r * in.mx;
 	float mag = std::min(1.f, len(wish)); wish = norm(wish);
@@ -105,14 +111,14 @@ void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce, bool
 	bool crouch = in.crouch && P.grounded;
 
 	// --- Esprint: arranca en el suelo y conserva el impulso en el aire ---
-	bool dash = in.sprint && mag > .1f && !in.crouch && !P.swimming && !P.hovering && !P.pounding && P.noCtrl <= 0 && (P.grounded || P.sprinting);
+	bool dash = in.sprint && !P.flying && mag > .1f && !in.crouch && !P.swimming && !P.hovering && !P.pounding && P.noCtrl <= 0 && (P.grounded || P.sprinting);
 	if (dash && !P.sprinting) { synth.play(Sfx::Dash); flash_ = 0; flashP_ = P.p + V3(0, 0, 45); flashX_ = norm({P.v.x, P.v.y, 0}); if (len(flashX_) < .5f) flashX_ = fwd(P.yaw);
 		for (int i = 0; i < 16; i++) { float a = float(i) * kPi / 8; V3 o = V3(-flashX_.y, flashX_.x, 0) * std::cos(a) + V3(0, 0, std::sin(a)); star(flashP_ + o * 20, o * rng_.range(180, 420) - flashX_ * 120, rng_.range(9, 18), rng_.range(.3f, .6f), kSpark); } }
 	P.sprinting = dash;
 	const float top = dash ? kSprint : kRun;
 
 	// --- Aceleración horizontal ---
-	if (P.noCtrl <= 0) {
+	if (P.noCtrl <= 0 && !P.flying) {
 		V3 tgt = wish * (mag * (crouch ? 260 : (P.swimming ? 520 : top))), hv(P.v.x, P.v.y, 0);
 		float a = P.grounded || P.swimming ? (crouch ? 1500 : kAccel) : kAirAccel;
 		if (P.grounded && dot(tgt, hv) < 0) a *= 1.8f; // giro seco
@@ -142,20 +148,25 @@ void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce, bool
 				jump(kJump[P.chain], P.chain == 0 ? Anim::Jump : P.chain == 1 ? Anim::Double : Anim::Triple, P.chain == 0 ? Sfx::Jump : P.chain == 1 ? Sfx::Double : Sfx::Triple);
 			}
 		} else if (P.swimming) { started = true; jump(940, Anim::Jump, Sfx::Splash); P.chain = 0; }
-		else if (P.wallT > 0) {
+		else if (P.wallT > 0 && !P.flying) {
 			started = true; V3 w = P.wallN; jump(kKickUp, Anim::Double, Sfx::Kick); P.v.x = w.x * kKickOut; P.v.y = w.y * kKickOut; P.yaw = std::atan2(w.y, w.x); P.noCtrl = .22f; P.wallT = 0; P.longJump = false; P.chain = 0;
 		}
 	}
-	// --- Orejas-hélice ---
-	if (je && !started && !P.grounded && !P.swimming && !P.pounding && P.hover > 0) { P.hovering = true; P.longJump = false; }
+	// --- Alas de Ícaro: cada pulsación en el aire es un aletazo; sin ellas, orejas-hélice ---
+	const bool canFlap = wings && !started && !P.grounded && !P.swimming && !P.pounding && P.celebrate <= 0 && !P.melted;
+	P.flapQueued = canFlap && (je || P.flapQueued); // las pulsaciones muy seguidas esperan su turno: ninguna se pierde
+	if (P.flapQueued && P.flapCd <= 0) { P.flapQueued = false; flap(wish * mag); }
+	if (je && !wings && !started && !P.grounded && !P.swimming && !P.pounding && P.hover > 0) { P.hovering = true; P.longJump = false; }
 	if (P.hovering) { P.hover -= dt; if (!in.jump || P.hover <= 0 || P.grounded || P.swimming) P.hovering = false; }
 	// --- Pisotón y cola tornado ---
-	if (ce && !P.grounded && !P.swimming && !P.pounding) { P.pounding = true; P.hovering = false; P.longJump = false; P.v = {0, 0, 260}; P.noCtrl = 0; setAnim(Anim::Pound); P.animT = 0; synth.play(Sfx::Spin, .6f); }
+	if (ce && !P.flying && !P.grounded && !P.swimming && !P.pounding) { P.pounding = true; P.hovering = false; P.longJump = false; P.v = {0, 0, 260}; P.noCtrl = 0; setAnim(Anim::Pound); P.animT = 0; synth.play(Sfx::Spin, .6f); }
 	if (be && P.biteCd <= 0 && P.spinT <= 0 && !P.pounding && P.celebrate <= 0) bite();
 	if (se && P.spinCd <= 0 && P.biteT <= 0 && !P.pounding && P.celebrate <= 0) { P.spinT = .42f; P.spinCd = .6f; P.animT = 0; synth.play(Sfx::Spin); if (!P.grounded && !P.swimming) P.v.z = std::max(P.v.z, 240.f); }
 
 	// --- Vertical ---
+	P.flapT += dt;
 	if (P.swimming) P.v.z = lerpf(P.v.z, 0, std::min(1.f, dt * 7));
+	else if (P.flying) fly(dt, in, wish, mag);
 	else {
 		if (P.jumpHeld && !in.jump && P.v.z > 0 && (P.anim == Anim::Jump || P.anim == Anim::Double)) P.v.z -= 2600 * dt; // salto variable
 		if (P.hovering) P.v.z = lerpf(P.v.z, 75, std::min(1.f, dt * 14));
@@ -172,8 +183,105 @@ void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce, bool
 	if (P.grounded && P.ground < 0 && P.p.z > 30) P.safe = P.p;
 }
 
+// ---------------------------------------------------------------- Vuelo
+void Game::flap(V3 wish) {
+	Player& P = pl; const float power = 1 - .75f * P.heat; float sp = len2D(P.v);
+	if (!P.flying) { P.flying = true; P.hovering = P.longJump = P.sprinting = P.jumpHeld = false; P.wallT = 0; P.bank = 0; P.animT = 0; if (len(wish) > .1f && sp < 200) P.yaw = std::atan2(wish.y, wish.x); }
+	P.v.z = std::min(std::max(P.v.z, 0.f) * .55f + kFlapUp * power, 1050.f); // siempre sube, aunque venga cayendo
+	if (len(wish) > .1f && sp < kFastCruise) { V3 d = fwd(P.yaw); P.v.x += d.x * 110; P.v.y += d.y * 110; }
+	P.flapT = 0; P.flapCd = .1f; P.swoop = 0; synth.play(Sfx::Flap);
+	burst(P.p + V3(0, 0, 60), 5, {1, .93f, .78f}, 260, 7, false, 160); // plumón
+	float g = std::max(world.height(P.p.x, P.p.y), 0.f); if (P.p.z - g < 260) burst({P.p.x, P.p.y, g + 5}, 8, g > 0 ? kDust : kFoam, 330, 8, false, 200);
+}
+
+void Game::fly(float dt, const Input& in, V3 wish, float mag) {
+	Player& P = pl; const bool ctl = P.noCtrl <= 0; float sp = len2D(P.v);
+	const bool dive = in.crouch && ctl;
+	if (dive) P.diveT = P.diving ? P.diveT + dt : 0;
+	if (P.diving && !dive && P.v.z < -500 && P.diveT > .3f) { P.swoop = std::min(1.f, P.diveT * 1.2f); synth.play(Sfx::Dash, .5f); } // al soltar, la caída se convierte en subida
+	P.diving = dive; P.dive = approach(P.dive, dive ? 1.f : 0.f, dt * 4.5f);
+
+	// Rumbo: gira hacia donde apunta el stick, más cerrado cuanto más despacio, y se inclina en la curva.
+	float turn = 0, align = 1, hard = 0;
+	if (ctl && mag > .1f) {
+		float d = wrapPi(std::atan2(wish.y, wish.x) - P.yaw), rate = lerpf(5, 2.4f, smooth(400, 1900, sp));
+		turn = clampf(d * 4, -rate, rate); P.yaw = wrapPi(P.yaw + turn * dt); align = std::max(.2f, std::cos(d * .6f)); hard = smooth(.7f, 1.8f, std::fabs(d));
+	}
+	P.bank = lerpf(P.bank, clampf(-turn * .3f, -.85f, .85f), 1 - std::exp(-dt * 6));
+	float goal = dive ? (mag > .1f || sp > 500 ? kDiveFwd : 250.f) : mag * align * (in.sprint ? kFastCruise : kCruise);
+	float rate = dive ? 1500.f : sp > goal ? (mag > .1f ? 330.f + 2200 * hard : 750.f) : 1100.f; // el impulso ganado se pierde despacio
+	if (ctl) { V3 d = lerp(norm({P.v.x, P.v.y, 0}), fwd(P.yaw), 1 - std::exp(-dt * 7)); d = len(d) > .05f ? norm(d) : fwd(P.yaw); sp = approach(sp, goal, rate * dt); P.v.x = d.x * sp; P.v.y = d.y * sp; } // el morro manda y la trayectoria lo sigue
+
+	// Altura: aletazo, planeo, picado y remontada
+	float sink = in.jump ? -70.f : lerpf(-230, -105, smooth(200, 900, sp)) - (in.sprint ? 60.f : 0.f);
+	if (dive) P.v.z = approach(P.v.z, -kDiveFall, 3400 * dt);
+	else if (P.swoop > 0) P.v.z = approach(P.v.z, clampf(sp * .5f, 200, 1000), 5200 * dt);
+	else P.v.z = approach(P.v.z, sink, (P.v.z > sink ? kFlapGrav : 3200.f) * dt);
+	for (const Thermal& t : world.thermals) if (!dive && len2D(P.p - t.p) < World::kThermalR && P.p.z < t.top) P.v.z = approach(P.v.z, std::max(P.v.z, 820.f), 3600 * dt);
+
+	// Los aros atraen un poco si va hacia ellos: basta con apuntar bien, no hace falta clavarlo.
+	for (const Hoop& h : world.hoops) { V3 to = h.p - P.p - V3(0, 0, 55); float l = len(to); if (l > 1100 || l < 60) continue; V3 n = norm(P.v); float along = dot(to, n); if (along < l * .6f) continue; P.p += (to - n * along) * (1.5f * dt); }
+
+	// El sol de Ícaro: demasiado alto, la cera se derrite y las alas se cierran un momento.
+	if (P.p.z > kSunZ) {
+		float was = P.heat; P.heat = std::min(1.f, P.heat + dt * (.16f + (P.p.z - kSunZ) * .0006f));
+		if (was < .25f && P.heat >= .25f) say("¡La cera se derrite! Ícaro cayó por acercarse tanto al sol: baja un poco.", 3.5f);
+		if (rng_.u() < dt * 30 * P.heat) burst(P.p + V3(0, 0, 60), 1, {1, .7f, .25f}, 90, 6, false, 1200);
+		if (P.heat >= 1) { P.flying = P.diving = false; P.melted = true; synth.play(Sfx::Hurt, .6f); burst(P.p + V3(0, 0, 60), 26, {1, .93f, .78f}, 380, 9, false, 120); say("¡Las alas se han reblandecido! En cuanto se enfríen podrás volver a aletear.", 3); }
+	}
+	float g = world.height(P.p.x, P.p.y); // al rozar el mar levanta una cortina de agua
+	if (g < 0 && P.p.z < 130 && sp > 600 && rng_.u() < dt * 50) burst({P.p.x, P.p.y, 4}, 2, kFoam, 260, 8, false, 700);
+}
+
+void Game::sky(float dt) { // alas, aros y corrientes de aire
+	Player& P = pl; const V3 mid = P.p + V3(0, 0, 55);
+	if (!P.flying) { P.heat = std::max(0.f, P.heat - dt * .7f); P.dive = approach(P.dive, 0, dt * 6); P.bank *= 1 - std::min(1.f, dt * 8); P.diving = false; }
+	else if (P.p.z < kSunZ) P.heat = std::max(0.f, P.heat - dt * .5f);
+	if (P.heat < .3f) P.melted = false;
+	P.wingOpen = approach(P.wingOpen, P.flying ? 1.f : 0.f, dt * (P.flying ? 9 : 4));
+	if (wingsOut() && len(world.wings - mid) < 150) {
+		wings = true; wantsSave = true; P.celebrate = 1.6f; P.v = {0, 0, std::min(0.f, P.v.z)}; P.flying = P.hovering = P.pounding = false; P.flapT = 0;
+		synth.play(Sfx::Win); burst(world.wings, 44, kSpark, 520, 11, true, 300); banner("¡ALAS DE ÍCARO!", 3.2f);
+		say("En el aire, cada pulsación de ESPACIO/A es un aletazo que te eleva. Ctrl/LT: picado; suéltalo para remontar. Sigue los aros y las corrientes de aire.", 10);
+	}
+	if (!wings) return;
+	hoopCd_ -= dt; if (lapT >= 0) lapT += dt;
+	const int n = int(world.hoops.size());
+	for (int i = 0; i < n; i++) if (P.flying && hoopCd_ <= 0 && len(world.hoops[size_t(i)].p - mid) < kHoopR) {
+		hoopCd_ = .6f; synth.play(Sfx::Hoop); V3 f = fwd(P.yaw); float sp = std::max(len2D(P.v), 1750.f); P.v.x = f.x * sp; P.v.y = f.y * sp; P.v.z = std::max(P.v.z, 260.f);
+		burst(world.hoops[size_t(i)].p, 26, kSpark, 520, 9, true, 100); for (int k = 0; k < 10; k++) star(mid + V3(rng_.range(-60, 60), rng_.range(-60, 60), rng_.range(-60, 60)), P.v * .3f, rng_.range(9, 18), rng_.range(.4f, .8f), kSpark);
+		if (i == 0 && lapT < 0) { lapT = 0; hoopNext = 1; banner("¡Vuelta de Ícaro!", 1.8f); }
+		else if (lapT >= 0 && i == hoopNext) {
+			if (++hoopNext < n) { if (hoopNext % 4 == 0) banner("Aro " + std::to_string(hoopNext) + "/" + std::to_string(n), 1.2f); }
+			else {
+				bool record = bestLap <= 0 || lapT < bestLap; if (record) bestLap = lapT;
+				banner(record ? "¡Vuelta completa! Récord: " + std::to_string(int(lapT + .5f)) + " s" : "¡Vuelta completa! " + std::to_string(int(lapT + .5f)) + " s", 4); // para mejorar, otra vuelta
+				synth.play(Sfx::Win); P.hp = 4; lapT = -1; hoopNext = 0; wantsSave = true; burst(mid, 60, kSpark, 700, 12, true, 200);
+			}
+		}
+	}
+	if (lapT > 240) { lapT = -1; hoopNext = 0; }
+	draftDebt_ += dt * 26; // motas que suben girando y delatan la corriente más cercana
+	const Thermal* near = nullptr; float bd = 5000; for (const Thermal& t : world.thermals) { float d = len2D(t.p - P.p); if (d < bd) { bd = d; near = &t; } }
+	while (draftDebt_ > 1) { draftDebt_ -= 1; if (!near) continue;
+		float a = rng_.range(0, 2 * kPi), rad = World::kThermalR * std::sqrt(rng_.u()) * .9f, z0 = std::max(near->p.z, 0.f), z = clampf(P.p.z + rng_.range(-700, 900), z0, near->top); Part& q = parts_[1][partN_[1]++ % size_t(kMaxParts)];
+		q.p = {near->p.x + std::cos(a) * rad, near->p.y + std::sin(a) * rad, z}; q.v = V3(-std::sin(a), std::cos(a), 0) * 260.f + V3(0, 0, 620); q.max = q.life = rng_.range(.7f, 1.4f); q.size = rng_.range(5, 10); q.grav = -500; q.c = {.75f, .92f, 1}; }
+}
+
+void Game::compass() { // qué hay alrededor, en ángulos de cámara
+	hud.marks.clear(); hud.flying = pl.flying; hud.speed = len(pl.v) * .01f; hud.altitude = std::max(0.f, pl.p.z * .01f); hud.wax = 1 - pl.heat;
+	if (!wings) return;
+	auto add = [&](Mark::Kind k, V3 q) { V3 d = q - pl.p; hud.marks.push_back({k, wrapPi(std::atan2(d.y, d.x) - camYaw), len(d) * .01f}); };
+	auto nearest = [&](Mark::Kind k, int n, const std::function<bool(int)>& ok, const std::function<V3(int)>& at) { int best = -1; float bd = 1e9f; for (int i = 0; i < n; i++) if (ok(i)) { float d = len(at(i) - pl.p); if (d < bd) { bd = d; best = i; } } if (best >= 0) add(k, at(best)); };
+	nearest(Mark::Bone, kBones, [&](int i) { return boneOut[i] && !boneGot[i]; }, [&](int i) { return world.bones[i]; });
+	nearest(Mark::Puppy, kPuppies, [&](int i) { return !puppyGot[i]; }, [&](int i) { return world.puppies[size_t(i)]; });
+	if (!world.hoops.empty()) add(Mark::Hoop, world.hoops[size_t(hoopNext)].p);
+	add(Mark::Village, world.village);
+}
+
 void Game::land(float impact) {
 	Player& P = pl; P.dipV += clampf(-impact * .02f, 0, 30);
+	if (P.flying && P.diving && impact < -1000) { P.poundStun = .12f; stomped_ = true; synth.play(Sfx::Pound); burst(P.p, 26, kDust, 480, 15, false, 250); } // aterrizar en picado golpea como un pisotón
 	if (P.pounding) {
 		P.pounding = false; P.poundStun = .16f; P.poundBoost = .5f; stomped_ = true;
 		synth.play(Sfx::Pound); burst(P.p, 22, kDust, 420, 15, false, 250);
@@ -268,6 +376,7 @@ void Game::collide(bool was) {
 	} else if (g || P.p.z > surf + 20) P.swimming = false;
 	P.grounded = g; P.ground = gi;
 	if (g && !was) land(vz);
+	if (g || P.swimming) P.flying = false;
 	if (g) P.coyote = .1f;
 }
 
@@ -275,7 +384,7 @@ void Game::hurt(V3 from) {
 	Player& P = pl;
 	if (P.invuln > 0 || P.celebrate > 0) return;
 	P.hp--; P.invuln = 1.6f; synth.play(Sfx::Hurt);
-	V3 d = norm({P.p.x - from.x, P.p.y - from.y, 0}); P.v = d * 560 + V3(0, 0, 560); P.noCtrl = .35f; P.grounded = false; P.hovering = P.pounding = P.longJump = false; setAnim(Anim::Hurt);
+	V3 d = norm({P.p.x - from.x, P.p.y - from.y, 0}); P.v = d * 560 + V3(0, 0, 560); P.noCtrl = .35f; P.grounded = false; P.hovering = P.pounding = P.longJump = P.flying = false; setAnim(Anim::Hurt);
 	burst(P.p + V3(0, 0, 60), 10, {1, .25f, .2f}, 300, 8, true);
 	if (P.hp > 0) return;
 	P.hp = 4; P.v = {}; P.invuln = 2; // vuelve al sitio más cercano entre playa y aldea sin perder nada
@@ -284,9 +393,11 @@ void Game::hurt(V3 from) {
 
 // ---------------------------------------------------------------- Objetos y enemigos
 void Game::giveBone(int i) {
-	boneGot[i] = true; pl.celebrate = 2.2f; pl.hp = 4; pl.v = {0, 0, std::min(0.f, pl.v.z)}; pl.hovering = pl.pounding = false; pl.invuln = 3;
+	boneGot[i] = true; pl.hp = 4; if (!pl.flying) { pl.celebrate = 2.2f; pl.v = {0, 0, std::min(0.f, pl.v.z)}; } // en vuelo no se interrumpe
+	pl.hovering = pl.pounding = false; pl.invuln = 3;
 	synth.play(Sfx::Bone); burst(world.bones[i], 40, kSpark, 480, 10, true, 500);
 	int n = bonesCount(); banner(std::string("¡HUESO DORADO! ") + kBoneNames[i], 3.2f); wantsSave = true;
+	if (n == kWingBones && !wings) say("¡Tres huesos! Las ALAS DE ÍCARO han aparecido en la plaza de la aldea.", 7);
 	if (n == kBossBones && !boneGot[7]) say("Con 4 huesos ya puedes despertar al Rey Cangrejo en el cráter.", 6);
 	if (n == kBones) { mode = Mode::Ending; endT_ = 0; synth.play(Sfx::Win); banner("¡FIN! La manada vuelve a estar unida", 9); say("Gracias por jugar. Puedes seguir correteando por la isla.", 12); }
 }
@@ -317,7 +428,7 @@ void Game::things(float dt) {
 	if (timedLeft > 0) { timedLeft -= dt; tickT_ -= dt; if (tickT_ <= 0) { synth.play(Sfx::Tick); tickT_ = timedLeft < 5 ? .25f : .5f; } }
 	for (int k : world.timed) world.solids[size_t(k)].on = timedLeft > 0;
 
-	auto wind = [&](V3 e, float r) { return P.hovering && len2D(e - P.p) < r + 40 && e.z < P.p.z && P.p.z - e.z < 330; };
+	auto wind = [&](V3 e, float r) { return (P.hovering || (P.flying && P.flapT < .3f)) && len2D(e - P.p) < r + 40 && e.z < P.p.z && P.p.z - e.z < 330; };
 	for (Crab& c : crabs) {
 		if (c.dead > 0) { c.dead -= dt; if (c.dead <= 0) { if (len2D(P.p - c.home) < 1500) c.dead = 2; else c.p = c.home; } continue; }
 		c.t += dt; V3 to = P.p - c.p; float d = len2D(to); bool chase = d < 750 && std::fabs(to.z) < 250 && len2D(c.p - c.home) < 1000;
@@ -344,6 +455,7 @@ void Game::things(float dt) {
 	if (len2D(world.turtle - P.p) < 260 && msgT_ <= 0) {
 		int n = bonesCount(); std::string t = "Tortuga Tula: ";
 		if (n == kBones) t += "¡Lo lograste, Hera! La isla entera menea la cola.";
+		else if (wingsOut()) t += "¡Las alas de Ícaro brillan en la plaza! Póntelas y verás la isla como las gaviotas.";
 		else if (!boneGot[5]) t += "Al oeste, en las ruinas, hay un hueso entre dos paredes. Tienes " + std::to_string(n) + " de 8.";
 		else if (!boneGot[1]) t += "El muelle del este te lleva a las islas del cielo. Tienes " + std::to_string(n) + " de 8.";
 		else if (n >= kBossBones && !boneGot[7]) t += "Sube al cráter: cuando el Rey Cangrejo embista, apártate y pégale mareado.";
@@ -400,16 +512,17 @@ void Game::camera(float dt, const Input& in) {
 	if (std::fabs(in.camYaw) + std::fabs(in.camPitch) > 1e-4f) camIdle_ = 1.6f; else camIdle_ -= dt;
 	camYaw = wrapPi(camYaw + in.camYaw); camPitch = clampf(camPitch + in.camPitch, -.35f, 1.25f);
 	if (in.center) { camYaw = wrapPi(camYaw + wrapPi(pl.yaw - camYaw) * std::min(1.f, dt * 10)); camPitch = lerpf(camPitch, .28f, std::min(1.f, dt * 8)); }
-	else if (camIdle_ <= 0 && len2D(pl.v) > 200 && dt < .5f) { // acompaña suavemente los giros
-		float d = wrapPi(std::atan2(pl.v.y, pl.v.x) - camYaw); if (std::fabs(d) < 2.3f) camYaw = wrapPi(camYaw + std::sin(d) * dt * .9f);
+	else if (camIdle_ <= (pl.flying ? .9f : 0.f) && len2D(pl.v) > 200 && dt < .5f) { // acompaña suavemente los giros
+		float d = wrapPi(std::atan2(pl.v.y, pl.v.x) - camYaw); if (std::fabs(d) < 2.3f) camYaw = wrapPi(camYaw + std::sin(d) * dt * (pl.flying ? 1.7f : .9f));
 	}
+	if (pl.flying && camIdle_ <= 0) camPitch = lerpf(camPitch, clampf(.24f - pl.v.z * .00022f, .1f, .62f), 1 - std::exp(-dt * 1.8f)); // en picado mira hacia abajo
 	// La altura solo sigue de verdad al aterrizar o alejarse: los saltos no marean
-	float dz = pl.p.z - camZ_, rate = pl.grounded || pl.swimming ? 7.f : (std::fabs(dz) > 260 || dz < -40 ? 5.f : 1.f);
+	float dz = pl.p.z - camZ_, rate = pl.flying ? 8.f : pl.grounded || pl.swimming ? 7.f : (std::fabs(dz) > 260 || dz < -40 ? 5.f : 1.f);
 	camZ_ += dz * (1 - std::exp(-dt * rate)); camZ_ = clampf(camZ_, pl.p.z - 420, pl.p.z + 160);
-	fov = lerpf(fov, pl.sprinting && len2D(pl.v) > 900 ? 86.f : 74.f, 1 - std::exp(-dt * 6));
+	fov = lerpf(fov, pl.flying ? lerpf(76, 96, smooth(700, 2300, len(pl.v))) : pl.sprinting && len2D(pl.v) > 900 ? 86.f : 74.f, 1 - std::exp(-dt * 6));
 	bool arena = boss.s != BossS::Sleep && boss.s != BossS::Dead;
 	if (arena && camIdle_ <= 0) camPitch = lerpf(camPitch, .55f, 1 - std::exp(-dt * 2)); // vista más cenital contra el jefe
-	V3 look(pl.p.x, pl.p.y, camZ_ + 95); float dist = arena ? 950.f : 640.f;
+	V3 look(pl.p.x, pl.p.y, camZ_ + 95); float dist = arena ? 950.f : lerpf(640, 860, pl.wingOpen);
 	V3 back = fwd(camYaw) * -std::cos(camPitch) + V3(0, 0, std::sin(camPitch));
 	float ok = dist; // acorta si hay algo sólido en medio
 	for (float t = 60; t <= dist; t += 25) {
@@ -434,6 +547,7 @@ void Game::animatePlayer(float dt, const Input& ctl) {
 	bool brake = P.grounded && ((stick > .1f && dot(wish, P.v) < -.35f * stick * sp) || (stick <= .1f && P.anim != Anim::Idle)) && sp > (P.anim == Anim::Skid ? 120.f : 420.f);
 	for (float left = dt; left > 1e-5f; left -= 1 / 120.f) { float h = std::min(left, 1 / 120.f); P.dipV += (-P.dip * 300 - P.dipV * 19) * h; P.dip = clampf(P.dip + P.dipV * h, -.25f, 1); }
 	if (P.celebrate > 0 && P.grounded) setAnim(Anim::Victory);
+	else if (P.flying) setAnim(Anim::Fly);
 	else if (P.spinT > 0) setAnim(Anim::Spin);
 	else if (P.biteT > 0 && !(P.sprinting && P.grounded)) setAnim(Anim::Bite);
 	else if (P.swimming) setAnim(Anim::Swim);
@@ -447,7 +561,7 @@ void Game::animatePlayer(float dt, const Input& ctl) {
 	else if (P.hovering) setAnim(Anim::Hover);
 	else if (P.wallT > .08f && P.v.z < 0) setAnim(Anim::WallSlide);
 	else if (P.anim == Anim::Hurt || P.anim == Anim::LongJump || (P.anim == Anim::Triple && P.animT < .8f) || (P.anim == Anim::Backflip && P.animT < .75f)) {}
-	else if (P.v.z < -150 || P.anim == Anim::Run || P.anim == Anim::Skid || P.anim == Anim::Land || P.anim == Anim::Sprint || P.anim == Anim::Bite || P.anim == Anim::Idle || P.anim == Anim::Hover || P.anim == Anim::Spin || P.anim == Anim::Crouch || P.anim == Anim::WallSlide || P.anim == Anim::Swim || P.anim == Anim::Victory) setAnim(Anim::Fall);
+	else if (P.v.z < -150 || P.anim == Anim::Run || P.anim == Anim::Fly || P.anim == Anim::Skid || P.anim == Anim::Land || P.anim == Anim::Sprint || P.anim == Anim::Bite || P.anim == Anim::Idle || P.anim == Anim::Hover || P.anim == Anim::Spin || P.anim == Anim::Crouch || P.anim == Anim::WallSlide || P.anim == Anim::Swim || P.anim == Anim::Victory) setAnim(Anim::Fall);
 	if (P.grounded) { // una pisada por cada pata que toca el suelo
 		bool gallop = P.anim == Anim::Sprint; float a = P.phase, b = a + sp * dt * (gallop ? .0145f : lerpf(.042f, .021f, smooth(150, 700, sp))); // andando, pasos más cortos
 		const float* falls = gallop ? kGallopFalls : kRunFalls; int n = gallop ? 4 : 2;
@@ -455,7 +569,7 @@ void Game::animatePlayer(float dt, const Input& ctl) {
 			if (std::floor((b - falls[i]) / (2 * kPi)) > std::floor((a - falls[i]) / (2 * kPi))) footstep(i, P.anim == Anim::Crouch ? .4f : gallop ? (i < 2 ? .85f : 1.05f) : lerpf(.5f, 1.f, clampf(sp / kRun, 0, 1)));
 		P.phase = std::fmod(b, 2 * kPi);
 	}
-	synth.hover = P.hovering;
+	synth.hover = P.hovering; synth.wind = P.flying ? smooth(500, 2600, len(P.v)) : 0;
 	// La mirada busca algo interesante delante: enemigos, huesos o cachorros.
 	float bd = 950, goal = 0;
 	auto notice = [&](V3 q) { V3 d = q - P.p; float l = len(d), a = wrapPi(std::atan2(d.y, d.x) - P.yaw); if (l < bd && l > 60 && std::fabs(a) < 1.7f) { bd = l; goal = clampf(a, -1.1f, 1.1f); } };
@@ -464,6 +578,8 @@ void Game::animatePlayer(float dt, const Input& ctl) {
 	for (int i = 0; i < kPuppies; i++) if (!puppyGot[i]) notice(world.puppies[size_t(i)]);
 	P.look = lerpf(P.look, goal, 1 - std::exp(-dt * 5));
 	PoseIn in; in.anim = P.anim; in.vz = P.v.z; in.dip = P.dip; in.look = P.look; in.vel = {dot(P.v, f), dot(P.v, side), P.v.z}; in.t = P.animT; in.phase = P.phase; in.speed = clampf(sp / kRun, 0, 1); in.time = time_; in.lean = P.lean; in.jaw = P.biteT > kBiteTime - kBiteSnap ? .95f : 0;
+	in.wing = smooth(0, 1, P.wingOpen); in.flap = P.flapT; in.dive = P.dive; in.bank = P.bank; in.roll = P.flying && P.spinT > 0 ? smooth(0, .42f, .42f - P.spinT) * 2 * kPi : 0; // la cola tornado es un tonel
+	dog.winged = wings;
 	if (!headless) dog.animate(in, dt);
 }
 
@@ -488,7 +604,7 @@ void Game::updateParts(float dt) {
 // ---------------------------------------------------------------- Destello del esprint
 // Todo va en una sola malla translúcida: el alfa de cada vértice vale 1 en el núcleo y 0 en los bordes.
 namespace {
-constexpr int kRibbons = 6, kPadSeg = 8, kPads = 5, kFlashSeg = 40;
+constexpr int kDash = 6, kRibbons = kDash + 2, kPadSeg = 8, kPads = 5, kFlashSeg = 40;
 constexpr size_t kStarV = 9, kFlashV = size_t(3 * kFlashSeg);
 // Reposo, almohadilla central y cuatro dedos: centro y radios (cm).
 constexpr float kPad[kPads][4] = {{-2, 0, 5.2f, 6}, {5.5f, -7, 3.2f, 2.5f}, {8.8f, -2.5f, 3.5f, 2.5f}, {8.8f, 2.5f, 3.5f, 2.5f}, {5.5f, 7, 3.2f, 2.5f}};
@@ -516,11 +632,11 @@ void Game::star(V3 p, V3 v, float size, float life, Col c) {
 void Game::updateTrail(float dt) {
 	const V3 f = fwd(pl.yaw), here = pl.p - f * 30 + V3(0, 0, 40); const float sp = len2D(pl.v);
 	const bool on = pl.sprinting && sp > 900;
-	for (Mark& m : marks_) m.age += dt;
+	for (Trace& m : marks_) m.age += dt;
 	while (!marks_.empty() && marks_.back().age > kTrailLife) marks_.pop_back();
 	if (on) {
 		run_ += sp * dt;
-		if (marks_.empty() || len(marks_.front().p - here) > 17) marks_.insert(marks_.begin(), Mark{here, V3(-f.y, f.x, 0), 0, run_});
+		if (marks_.empty() || len(marks_.front().p - here) > 17) marks_.insert(marks_.begin(), Trace{here, V3(-f.y, f.x, 0), 0, run_});
 		if (marks_.size() > size_t(kTrail - 1)) marks_.pop_back();
 		starDebt_ += dt * 42; // chispas que se desprenden de la estela y quedan flotando
 		while (starDebt_ > 1) { starDebt_ -= 1; V3 o(rng_.range(-22, 22), rng_.range(-22, 22), rng_.range(-26, 26)); star(here + o, pl.v * .16f + o * 2.2f + V3(0, 0, 30), rng_.range(5, 14), rng_.range(.35f, .8f), rng_.u() < .35f ? Col{1, .95f, .75f} : heat(rng_.range(.1f, .5f))); }
@@ -529,12 +645,12 @@ void Game::updateTrail(float dt) {
 	auto put = [&](V3 p, V3 n, Col c, float a) { v->p = p; v->n = n; v->c = c; v->a = clampf(a, 0, 1); v++; };
 
 	// Cintas: halo ancho, núcleo, dos hélices que se cruzan y dos rastros a la altura de las patas.
-	const size_t n = marks_.size() + (on ? 1 : 0); std::vector<Mark> path; path.reserve(n);
+	const size_t n = marks_.size() + (on ? 1 : 0); std::vector<Trace> path; path.reserve(n);
 	if (on) path.push_back({here, V3(-f.y, f.x, 0), 0, run_});
 	path.insert(path.end(), marks_.begin(), marks_.end());
-	const float width[kRibbons] = {34, 9, 9, 9, 5, 5}, glow[kRibbons] = {.3f, 1, .95f, .95f, .6f, .6f};
-	for (int r = 0; r < kRibbons; r++) {
-		auto at = [&](size_t i) { const Mark& m = path[std::min(i, n - 1)]; float a = m.s * .021f + (r == 3 ? kPi : 0), R = 21 * smooth(0, .12f, m.age + .03f);
+	const float width[kDash] = {34, 9, 9, 9, 5, 5}, glow[kDash] = {.3f, 1, .95f, .95f, .6f, .6f};
+	for (int r = 0; r < kDash; r++) {
+		auto at = [&](size_t i) { const Trace& m = path[std::min(i, n - 1)]; float a = m.s * .021f + (r == 3 ? kPi : 0), R = 21 * smooth(0, .12f, m.age + .03f);
 			return m.p + (r == 2 || r == 3 ? m.side * (std::cos(a) * R) + V3(0, 0, std::sin(a) * R) : r >= 4 ? m.side * (r == 4 ? -12.f : 12.f) - V3(0, 0, 33) : V3()); };
 		for (size_t i = 0; i < size_t(kTrail); i++) {
 			if (n < 2) { for (int j = 0; j < 3; j++) put(pl.p, {0, 0, 1}, {}, 0); continue; }
@@ -542,6 +658,21 @@ void Game::updateTrail(float dt) {
 			float k = i < n ? clampf(path[i].age / kTrailLife, 0, 1) : 1, w = width[r] * (.35f + .65f * smooth(0, .25f, k)) * (1 - k * k), a = glow[r] * std::pow(1 - k, 1.4f) * (i + 1 < n ? 1.f : 0.f);
 			Col c = heat(r == 0 ? .3f + .7f * k : r == 1 ? k * .8f : .22f + k * .85f);
 			put(p - across * w, eye, c, 0); put(p, eye, c, a); put(p + across * w, eye, c, 0);
+		}
+	}
+	// Hilos de vapor en la punta de cada ala al ir deprisa
+	const bool fast = pl.flying && !headless && len(pl.v) > 1150 && dt > 0;
+	for (int e = 0; e < 2; e++) {
+		std::vector<Trace>& q = tips_[e]; const float life = .7f; V3 tip = pl.p + rotZ(pl.yaw).rot(dog.wingTip[e]);
+		for (Trace& m : q) m.age += dt;
+		while (!q.empty() && q.back().age > life) q.pop_back();
+		if (fast && (q.empty() || len(q.front().p - tip) > 26)) q.insert(q.begin(), Trace{tip, {}, 0, 0});
+		if (q.size() > size_t(kTrail)) q.pop_back();
+		for (size_t i = 0; i < size_t(kTrail); i++) {
+			if (q.size() < 2) { for (int j = 0; j < 3; j++) put(pl.p, {0, 0, 1}, {}, 0); continue; }
+			auto at = [&](size_t j) { return j == 0 && fast ? tip : q[std::min(j, q.size() - 1)].p; };
+			V3 p = at(i), tan = norm(at(i > 0 ? i - 1 : 0) - at(i + 1)), eye = norm(camPos - p), across = norm(cross(tan, eye)); float k = clampf(q[std::min(i, q.size() - 1)].age / life, 0, 1), w = 5 + 6 * k;
+			Col c = mix({1, .9f, .6f}, {.7f, .88f, 1}, k); put(p - across * w, eye, c, 0); put(p, eye, c, i + 1 < q.size() ? .6f * (1 - k) : 0); put(p + across * w, eye, c, 0);
 		}
 	}
 	// Huellas de luz
@@ -620,6 +751,18 @@ void Game::buildLibrary() {
 	Mesh& tm = L(LM_Timed, Mat::Glow); tm.box({}, {100, 100, 12}, Quat(), {.08f, .45f, .8f}, 8);
 	Mesh& bt = L(LM_Button, Mat::Detail); bt.surface = layer::Metal; bt.cyl({0, 0, -10}, {0, 0, 9}, 84, 78, 28, {.4f, .38f, .35f}); bt.cyl({0, 0, 9}, {0, 0, 24}, 60, 56, 28, {.05f, .4f, .85f});
 	Mesh& pd = L(LM_Pad, Mat::Detail); pd.surface = layer::Metal; pd.cyl({0, 0, -10}, {0, 0, 10}, 88, 80, 28, {.22f, .22f, .26f}); for (int i = 0; i < 24; i++) { float a = float(i) * .7f, b = a + .7f; pd.cyl({std::cos(a) * 40, std::sin(a) * 40, 10 + float(i) * .9f}, {std::cos(b) * 40, std::sin(b) * 40, 10.9f + float(i) * .9f}, 5, 5, 6, {.7f, .7f, .74f}); } pd.cyl({0, 0, 32}, {0, 0, 40}, 70, 66, 28, {.95f, .45f, .05f});
+	library[LM_Wings] = dog.bakeWings(1.05f);
+	Mesh& hp = L(LM_Hoop, Mat::Glow); hp.surface = layer::Spark; // aro alado, de cara a su eje X
+	for (int i = 0; i < 48; i++) { float a = 2 * kPi * float(i) / 48, b = 2 * kPi * float(i + 1) / 48; V3 p(0, std::cos(a) * 200, std::sin(a) * 200), q(0, std::cos(b) * 200, std::sin(b) * 200); hp.cyl(p, q, 9, 9, 10, i % 6 < 3 ? Col{1, .62f, .1f} : Col{1, .85f, .4f}, false); }
+	for (float e : {-1.f, 1.f}) for (int i = 0; i < 5; i++) { float a = .12f + float(i) * .2f; V3 o(0, e * 205, 10 + float(i) * 9); hp.cyl(o, o + V3(-10, e * std::cos(a) * (95 - float(i) * 9), std::sin(a) * (95 - float(i) * 9)), 9, 1.5f, 8, {1, .92f, .7f}); }
+	Mesh& th = L(LM_Thermal, Mat::Trail); th.shadow = false; // columna de 1 cm de alto que se escala: cuatro espirales de aire
+	for (int k = 0; k < 4; k++) for (int i = 0; i < 90; i++) {
+		auto at = [&](int j, float up) { float q = float(j) / 90, a = q * 9 + float(k) * kPi * .5f, R = World::kThermalR * (.55f + .4f * q); return V3(std::cos(a) * R, std::sin(a) * R, q * .97f + up); };
+		auto fade = [](int j) { float q = float(j) / 90; return .3f * smooth(0, .12f, q) * smooth(1, .75f, q); };
+		int o = int(th.v.size()); const Col c{.7f, .9f, 1};
+		for (int j : {i, i + 1}) for (int q : {0, 1, 2}) { V3 p = at(j, float(q) * .012f); th.v.push_back({p, norm(V3(p.x, p.y, 0)), c, q == 1 ? fade(j) : 0.f, 0}); }
+		for (int q : {0, 1}) th.t.insert(th.t.end(), {o + q, o + q + 3, o + q + 1, o + q + 1, o + q + 3, o + q + 4});
+	}
 	auto ring = [](Mesh& m, float r0, float r1, float z, int n, Col c) { for (int i = 0; i < n; i++) { float a = 2 * kPi * float(i) / float(n), b = 2 * kPi * float(i + 1) / float(n); m.quad({std::cos(a) * r0, std::sin(a) * r0, 0}, {std::cos(a) * r1, std::sin(a) * r1, z}, {std::cos(b) * r1, std::sin(b) * r1, z}, {std::cos(b) * r0, std::sin(b) * r0, 0}, c); } };
 	ring(L(LM_Ring, Mat::Glow), 1.05f, .95f, 35, 64, {1, .35f, .05f}); Mesh in; ring(in, .85f, .95f, 35, 64, {1, .5f, .1f}); library[LM_Ring].add(in, Xf{});
 	ring(L(LM_Shadow, Mat::Detail), 34, 28, 0, 28, {.02f, .02f, .03f}); // aro de aterrizaje
@@ -655,7 +798,11 @@ void Game::sync() { // el orden de las instancias es constante: Unreal reutiliza
 		for (const Solid& s : world.solids) if (s.on && s.top() <= pl.p.z + 5 && s.top() > g) { V3 l = rotZ(-s.yaw).rot({pl.p.x - s.c.x, pl.p.y - s.c.y, 0}); if (s.kind == Solid::Cyl ? len2D(l) < s.h.x : std::fabs(l.x) < s.h.x && std::fabs(l.y) < s.h.y) { g = s.top(); nn = {0, 0, 1}; } }
 		V3 ax = cross({0, 0, 1}, nn); float sn = len(ax); put(LM_Shadow, {pl.p.x, pl.p.y, g + 5}, sn > .01f ? Quat::axis(norm(ax), std::asin(clampf(sn, 0, 1))) : Quat(), {1, 1, 1}, !pl.grounded && !pl.swimming && mode != Mode::Title);
 	}
-	hud.hp = pl.hp; hud.biscuits = biscuitCount(); hud.bones = bonesCount(); hud.puppies = puppyCount(); hud.timer = std::max(0.f, timedLeft);
+	put(LM_Wings, world.wings + V3(0, 0, 10 * std::sin(time_ * 2)), rotZ(time_ * .9f), {1, 1, 1}, wingsOut());
+	for (size_t i = 0; i < world.hoops.size(); i++) { bool next = int(i) == hoopNext; float k = next ? 1.08f + .06f * std::sin(time_ * 6) : lapT >= 0 ? .6f : .85f; put(LM_Hoop, world.hoops[i].p, rotZ(world.hoops[i].yaw) * rotX(next ? time_ * .6f : 0), {k, k, k}, wings); }
+	for (const Thermal& t : world.thermals) { float z = std::max(t.p.z, 0.f); put(LM_Thermal, {t.p.x, t.p.y, z}, rotZ(time_ * 1.3f), {1, 1, t.top - z}, wings); }
+	compass();
+	hud.hp = pl.hp; hud.biscuits = biscuitCount(); hud.bones = bonesCount(); hud.puppies = puppyCount(); hud.timer = timedLeft > 0 ? timedLeft : std::max(0.f, lapT);
 	hud.message = msgT_ > 0 ? msg_ : ""; hud.banner = banT_ > 0 ? ban_ : ""; hud.title = mode == Mode::Title;
 }
 

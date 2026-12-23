@@ -55,7 +55,7 @@ void World::build() {
 	}
 	hgt_.resize(size_t((N + 1) * (N + 1)));
 	for (int j = 0; j <= N; j++) for (int i = 0; i <= N; i++) hgt_[size_t(j * (N + 1) + i)] = shape(float(i) * kCell - kHalf, float(j) * kCell - kHalf);
-	meshTerrain(); meshWater(); place(); scatter();
+	meshTerrain(); meshWater(); place(); placeSky(); scatter();
 }
 
 World::Cover World::cover(V3 p, V3 n) const {
@@ -116,6 +116,15 @@ void World::meshWater() {
 	meshes.push_back(std::move(m));
 }
 
+void World::placeSky() {
+	wings = village + V3(0, 0, 130);
+	// Una vuelta a la isla: aldea, ruinas, costa, cráter, laguna, naufragio y vuelta a la playa.
+	const V3 q[] = {{-4300, 0, 750}, {-4500, -3300, 1050}, {-2500, -5500, 950}, {0, -6200, 1700}, {3300, -6600, 950}, {6500, -4200, 800}, {8000, -200, 1100}, {6500, 3000, 2100}, {3800, 0, 3650}, {1500, 3500, 2700}, {500, 6000, 1150}, {-4000, 6700, 700}, {-7900, 7050, 1550}, {-7300, 3300, 700}};
+	const size_t n = sizeof q / sizeof *q;
+	for (size_t i = 0; i < n; i++) { V3 d = q[(i + 1) % n] - q[(i + n - 1) % n]; hoops.push_back({q[i], std::atan2(d.y, d.x)}); }
+	for (V3 c : {V3(-4300, 1100, 1900), V3(-1700, -5000, 2100), V3(5400, -4700, 2300), V3(7300, 1900, 3000), V3(-200, 4300, 2500), V3(-6100, 5000, 2000), V3(3800, 0, 4300)}) thermals.push_back({ground(c.x, c.y), c.z});
+}
+
 void World::place() {
 	Mesh prop, gold, glow, leaf; prop.mat = Mat::Prop; gold.mat = Mat::Gold; glow.mat = Mat::Glow; leaf.mat = Mat::Foliage;
 	Mesh wood, turf;
@@ -151,6 +160,8 @@ void World::place() {
 	sign(-6000, -250, "Mantén MAYÚS/RT para ESPRINTAR a cuatro patas. Salta en plena carrera y llegarás mucho más lejos.");
 	sign(-5200, 260, "En el aire, pulsa y MANTÉN salto otra vez: tus orejas-hélice te sostienen y su viento derriba a quien esté debajo.");
 	sign(-4250, -250, "Clic izquierdo/X: COLA TORNADO. Clic derecho/B: MORDISCO. Ctrl/LT en el aire: PISOTÓN; salta justo al caer y rebotarás altísimo.");
+
+	sign(-3950, -420, "La leyenda cuenta que Ícaro perdió aquí sus ALAS. Volverán a la plaza cuando alguien reúna 3 huesos dorados.");
 
 	// --- Aldea: caseta, altar y tortuga ---
 	V3 hut = village + V3(500, -650, 0);

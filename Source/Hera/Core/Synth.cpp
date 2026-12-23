@@ -33,6 +33,8 @@ void Synth::play(Sfx s, float k) {
 	case Sfx::Boss: note(95, 45, .8f, .5f * k, 3); note(1, 1, .4f, .2f * k, 2); break;
 	case Sfx::Bite: note(150, 260, .13f, .22f * k, 3); note(2400, 1500, .035f, .9f * k, 6, .13f); note(330, 140, .06f, .4f * k, 0, .13f); break; // gruñido y chasquido
 	case Sfx::Dash: note(400, 2600, .32f, .5f * k, 6); note(220, 660, .22f, .12f * k, 3); break;
+	case Sfx::Flap: { float r = rng_.range(.9f, 1.12f); note(260 * r, 900 * r, .13f, 1.3f * k, 5); note(1500 * r, 500 * r, .2f, .34f * k, 6, .05f); note(95, 60, .12f, .3f * k, 0, .03f); break; } // aletazo
+	case Sfx::Hoop: note(784, 784, .12f, .22f * k, 1); note(1175, 1175, .14f, .22f * k, 1, .06f); note(1568, 1568, .3f, .22f * k, 1, .12f); note(500, 3200, .35f, .35f * k, 6); break;
 	case Sfx::COUNT: break;
 	}
 }
@@ -102,6 +104,8 @@ void Synth::render(int16_t* out, int n) {
 		else for (Voice& q : v_) if (q.t >= q.dur) q.vol = 0;
 		hov_ = approach(hov_, hover ? 1.f : 0.f, dt * 12);
 		if (hov_ > 0) { hovPh_ += dt * 27; lp_ += .12f * ((rng_.u() * 2 - 1) - lp_); float w = lp_ * hov_ * (.35f + .3f * std::sin(2 * kPi * hovPh_)); l += w; r += w; }
+		air_ += (clampf(wind, 0, 1) - air_) * dt * 5; // silbido del viento, más agudo cuanto más rápido
+		if (air_ > .01f) { airLp_ += (.03f + .16f * air_) * ((rng_.u() * 2 - 1) - airLp_); l += airLp_ * air_ * .55f; r += airLp_ * air_ * .55f; }
 		out[i * 2] = int16_t(std::tanh(l) * 30000); out[i * 2 + 1] = int16_t(std::tanh(r) * 30000);
 	}
 }

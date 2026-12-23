@@ -10,9 +10,11 @@ const V3 kPivot[B_COUNT] = {
 	{0, -13, 72}, {0, -25, 60}, {0, 13, 72}, {0, 25, 60},
 	{0, -7, 38}, {0, -8, 21}, {0, 7, 38}, {0, 8, 21}, {-11, 0, 46}, {13, 0, 93},
 	{0, -8, 8}, {0, 8, 8}, {2, -33, 47}, {2, 33, 47}, {0, -13, 117}, {0, 13, 117}, {-17, 0, 58},
-	{kEye.x, -kEye.y, kEye.z}, kEye, {kEye.x, -kEye.y, kEye.z}, kEye, {12, -7, 107}, {12, 7, 107}, {-12, 0, 76}, {14, 0, 75}};
+	{kEye.x, -kEye.y, kEye.z}, kEye, {kEye.x, -kEye.y, kEye.z}, kEye, {12, -7, 107}, {12, 7, 107}, {-12, 0, 76}, {14, 0, 75},
+	{-13, -5, 70}, {-13, 5, 70}, {-14, -48, 84}, {-14, 48, 84}, {-14, -88, 79}, {-14, 88, 79}};
 const int kParent[B_COUNT] = {-1, B_HIPS, B_CHEST, B_HEAD, B_HEAD, B_CHEST, B_ARML, B_CHEST, B_ARMR, B_HIPS, B_LEGL, B_HIPS, B_LEGR, B_HIPS, B_HEAD,
-	B_SHINL, B_SHINR, B_FOREL, B_FORER, B_EARL, B_EARR, B_TAIL, B_HEAD, B_HEAD, B_HEAD, B_HEAD, B_HEAD, B_HEAD, B_CHEST, B_CHEST};
+	B_SHINL, B_SHINR, B_FOREL, B_FORER, B_EARL, B_EARR, B_TAIL, B_HEAD, B_HEAD, B_HEAD, B_HEAD, B_HEAD, B_HEAD, B_CHEST, B_CHEST,
+	B_CHEST, B_CHEST, B_WINGL, B_WINGR, B_WRISTL, B_WRISTR};
 
 // Cabeza agrandada: se lee mejor de lejos y da carácter.
 float scaleOf(int b) {
@@ -36,7 +38,7 @@ Quat slerp(Quat x, Quat y, float a) { // a velocidad constante, aunque estén ca
 }
 Pose mixPose(const Pose& a, const Pose& b, float k) {
 	Pose o; for (int i = 0; i < B_COUNT; i++) o.q[i] = slerp(a.q[i], b.q[i], k);
-	o.root = lerp(a.root, b.root, k); o.squash = lerpf(a.squash, b.squash, k);
+	o.root = lerp(a.root, b.root, k); o.squash = lerpf(a.squash, b.squash, k); o.wing = lerpf(a.wing, b.wing, k);
 	o.rootQ = slerp(a.rootQ, b.rootQ, k);
 	return o;
 }
@@ -50,6 +52,14 @@ Step stride(float u, float duty, float reach, float lift) {
 	}
 	float k = (u - duty) / (1 - duty); // vuelo: se recoge detrás y se estira delante
 	return {lerpf(-reach, reach, smooth(0, 1, k)), lift * std::sin(kPi * k) * (1.25f - .5f * k), lerpf(.75f, -.3f, smooth(.1f, .9f, k))};
+}
+
+// Aletazo: 1 = alas arriba, -1 = abajo. Sube deprisa, empuja con fuerza y vuelve al planeo.
+float beat(float t) {
+	const float rest = .16f; if (t <= 0) return rest;
+	if (t < .06f) return lerpf(rest, 1, smooth(0, .06f, t));
+	if (t < .2f) return lerpf(1, -.85f, smooth(.06f, .2f, t));
+	return lerpf(-.85f, rest, smooth(.2f, .48f, t));
 }
 
 struct Rig {
@@ -273,6 +283,17 @@ Pose Dog::makePose(const PoseIn& in) {
 		head(-.72f, .1f * std::sin(T * 1.7f) * (1 - m)); frown = .4f; lids(.15f); wagK = {.65f, 0, 0};
 		break;
 	}
+	case Anim::Fly: { // tumbada al avanzar, casi erguida al pararse, en flecha al caer en picado
+		float fast = smooth(.25f, 1, in.speed), d = in.dive, push = in.flap < .48f ? std::sin(kPi * in.flap / .48f) : 0, s = std::sin(T * 3.1f), climb = smooth(100, 700, in.vz);
+		float pitch = lerpf(.4f, 1.28f, fast) + .75f * d - .22f * climb * (1 - d);
+		r.body(.1f * push, -.12f * push - .05f, {0, 0, 5 * std::sin(T * 2.3f) * (1 - d) + 6 * beat(in.flap - .1f) * push * -1}, 0, 0);
+		for (int i : {0, 1}) { float m = i ? -1.f : 1.f;
+			r.arm(i, lerpf(lerpf(.35f, -.35f, fast), -.6f, d) + .1f * s * m + .35f * push, lerpf(.05f, .45f, std::max(fast, d)), .35f * (1 - d) + .3f * push, .2f);
+			r.leg(i, lerpf(.35f, -.08f, fast) * (1 - d) + .1f * s * m + .35f * push, lerpf(.7f, .2f, fast) * (1 - d) + .5f * push, .7f); }
+		head(-clampf(pitch * .82f, 0, 1.3f) - .1f * climb, .5f * clampf(in.look, -.8f, .8f) - .35f * in.bank, 0);
+		o.rootQ = rotX(in.bank + in.roll) * rotY(pitch); frown = .5f * d; brow = .6f * (1 - d); lids(.25f * d); mouth = std::max(mouth, .16f + .12f * push + .1f * d); wagK = {.3f, -.3f * fast, 0};
+		break;
+	}
 	case Anim::Bite: { // toma impulso, se lanza, cierra la boca y zarandea
 		float wind = 1 - smooth(.02f, .08f, t), k = smooth(.03f, .1f, t) * (1 - smooth(kBiteSnap + .1f, kBiteTime, t)), shut = smooth(kBiteSnap - .02f, kBiteSnap + .02f, t), shake = shut * k * std::sin((t - kBiteSnap) * 48);
 		r.body(.7f * k - .15f * wind, .2f * k, {8 * k - 4 * wind, 0, -8 * k}, 0, .1f * shake); r.foot(0, {15 * k, 0, 0}); r.foot(1, {-11 * k, 0, .6f * k});
@@ -281,6 +302,19 @@ Pose Dog::makePose(const PoseIn& in) {
 		o.q[B_EARL] = o.q[B_EARR] = rotY(-.3f * k);
 		break;
 	}
+	}
+
+	// --- Alas: el ala exterior va con retraso, como en un ave ---
+	{
+		const float w = in.wing, d = in.dive * w, idle = .05f * std::sin(T * 2.4f); o.wing = lerpf(.5f, 1, w);
+		for (int e : {0, 1}) {
+			float s = e ? -1.f : 1.f, inner = .12f * in.bank * s; // al virar, el ala de dentro se recoge un poco
+			Quat fold = rotZ(-.72f * s) * rotX((.42f + idle) * s);
+			Quat open = rotZ(-(beat(in.flap) * .85f - .1f * d + .04f * std::sin(T * 9)) * s) * rotX((1.0f * d + inner) * s);
+			o.q[B_WINGL + e] = slerp(fold, open, w);
+			o.q[B_WRISTL + e] = slerp(rotX(.55f * s), rotZ(-(beat(in.flap - .05f) - .16f) * .55f * s) * rotX((-.55f * d + inner) * s), w);
+			o.q[B_WTIPL + e] = slerp(rotX(.35f * s), rotZ(-((beat(in.flap - .09f) - .16f) * .5f + .12f + .03f * std::sin(T * 13 + float(e))) * s) * rotX(.35f * d * s), w);
+		}
 	}
 
 	// --- Cara y cola ---
@@ -294,25 +328,33 @@ Pose Dog::makePose(const PoseIn& in) {
 	return o;
 }
 
-void Dog::skinTo(const Pose& p, Mesh& out) const {
-	Xf w[B_COUNT];
+void Dog::skinTo(const Pose& p, Mesh& out) const { deform(p, bind_, skin_, out); }
+
+Mesh Dog::bakeWings(float scale) const {
+	PoseIn in; in.wing = 1; Mesh posed = wingBind_, out; deform(makePose(in), wingBind_, wingSkin_, posed);
+	out.mat = Mat::Fur; out.add(posed, Xf{V3(12, 0, -72) * scale, {}, scale}); return out;
+}
+
+void Dog::deform(const Pose& p, const Mesh& bind, const std::vector<Skin>& skin, Mesh& out, V3* tips) const {
+	Xf w[B_COUNT]; auto size = [&](int b) { return b >= B_WINGL ? p.wing : scaleOf(b); };
 	const V3 mid(0, 0, 58); // los giros completos rotan alrededor del centro del cuerpo
 	for (int b = 0; b < B_COUNT; b++) {
 		if (kParent[b] < 0) { w[b].q = p.rootQ * p.q[b]; w[b].p = p.root + mid + p.rootQ.rot(kPivot[b] - mid); }
-		else { const Xf& a = w[kParent[b]]; w[b].q = a.q * p.q[b]; w[b].p = a.p + a.q.rot((kPivot[b] - kPivot[kParent[b]]) * scaleOf(kParent[b])); }
+		else { const Xf& a = w[kParent[b]]; w[b].q = a.q * p.q[b]; w[b].p = a.p + a.q.rot((kPivot[b] - kPivot[kParent[b]]) * size(kParent[b])); }
 	}
 	// Estirar y aplastar conservando el volumen, con los pies en el suelo.
 	const float sz = p.squash, sx = 1 / std::sqrt(sz); const V3 S(sx, sx, sz), I(1 / sx, 1 / sx, 1 / sz);
 	V3 rx[B_COUNT], ry[B_COUNT], rz[B_COUNT], tr[B_COUNT];
 	for (int b = 0; b < B_COUNT; b++) {
-		float k = scaleOf(b);
+		float k = size(b);
 		rx[b] = w[b].q.rot({k, 0, 0}); ry[b] = w[b].q.rot({0, k, 0}); rz[b] = w[b].q.rot({0, 0, k});
 		tr[b] = w[b].p - w[b].q.rot(kPivot[b] * k);
 	}
-	for (size_t i = 0; i < bind_.v.size(); i++) {
-		const Vtx& s = bind_.v[i]; V3 P, N;
+	if (tips) for (int e : {0, 1}) { int b = B_WTIPL + e; tips[e] = (w[b].p + w[b].q.rot(V3(0, e ? 34.f : -34.f, -40) * p.wing)) * S; }
+	for (size_t i = 0; i < bind.v.size(); i++) {
+		const Vtx& s = bind.v[i]; V3 P, N;
 		for (int k = 0; k < 4; k++) {
-			float wt = skin_[i].w[k]; int b = skin_[i].b[k];
+			float wt = skin[i].w[k]; int b = skin[i].b[k];
 			if (wt < .004f) continue;
 			P += (rx[b] * s.p.x + ry[b] * s.p.y + rz[b] * s.p.z + tr[b]) * wt;
 			N += (rx[b] * s.n.x + ry[b] * s.n.y + rz[b] * s.n.z) * wt;
@@ -348,7 +390,7 @@ void Dog::animate(const PoseIn& in, float dt) {
 	// como el movimiento nuevo se aplica entero desde el principio, los pasos cuadran con su sonido.
 	if (in.anim != last_) {
 		for (int b = 0; b < B_COUNT; b++) gap_.q[b] = base_.q[b] * target.q[b].inv();
-		gap_.rootQ = base_.rootQ * target.rootQ.inv(); gap_.root = base_.root - target.root; gap_.squash = base_.squash - target.squash;
+		gap_.rootQ = base_.rootQ * target.rootQ.inv(); gap_.root = base_.root - target.root; gap_.squash = base_.squash - target.squash; gap_.wing = base_.wing - target.wing;
 		fade_ = 0; last_ = in.anim;
 	}
 	fade_ += dt;
@@ -357,10 +399,11 @@ void Dog::animate(const PoseIn& in, float dt) {
 	if (left <= 0) fade_ = 1;
 	else {
 		for (int b = 0; b < B_COUNT; b++) base_.q[b] = slerp(Quat{}, gap_.q[b], left) * target.q[b];
-		base_.rootQ = slerp(Quat{}, gap_.rootQ, left) * target.rootQ; base_.root += gap_.root * left; base_.squash += gap_.squash * left;
+		base_.rootQ = slerp(Quat{}, gap_.rootQ, left) * target.rootQ; base_.root += gap_.root * left; base_.squash += gap_.squash * left; base_.wing += gap_.wing * left;
 	}
 	cur_ = base_; dangle(in, dt);
 	skinTo(cur_, mesh);
+	if (winged) deform(cur_, wingBind_, wingSkin_, wings, wingTip);
 }
 
 Mesh Dog::bakeStill(const PoseIn& in, float scale, Col tint) const {

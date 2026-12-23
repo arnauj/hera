@@ -76,12 +76,33 @@ Para recrear los PNG originales, ejecuta `python3 Scripts/generar_texturas.py` c
 | Agacharse / pisotón en el aire | Ctrl o C | LT |
 | Cola tornado | Clic izquierdo o E | X |
 | Morder | Clic derecho o F | B |
+| **Con alas:** aletazo | Espacio en el aire, cada pulsación | A en el aire |
+| **Con alas:** picado / remontar | Ctrl o C, mantener / soltar | LT |
+| **Con alas:** vuelo rápido | Mayús, mantenido | RT |
 | Centrar cámara | R | LB |
 | Pausa (Q o Y para salir) | P, Esc o Intro | Start |
 
 **Combinaciones:** triple salto (tres saltos seguidos corriendo), voltereta atrás (agachada y quieta + salto), salto largo (agachada corriendo + salto), salto de pared y supersalto (salta justo después de un pisotón). Al saltar esprintando se conserva el impulso.
 
 Cada pata suena al tocar el suelo, con un sonido distinto en arena, hierba, tierra, roca, grava volcánica, madera, piedra, metal, plataformas de luz y agua.
+
+## Las alas de Ícaro
+
+Al reunir 3 huesos aparecen en la plaza de la aldea. Con ellas, cada pulsación de salto en el aire da un aletazo que eleva a Hera; sustituyen al planeo con las orejas.
+
+- **Planeo:** el stick marca el rumbo respecto a la cámara y Hera se inclina en las curvas. Sin tocarlo, frena y desciende despacio para aterrizar con precisión.
+- **Picado:** gana velocidad al caer y, al soltar, la convierte en altura. Aterrizar en picado golpea como un pisotón.
+- **Corrientes de aire:** las columnas en espiral suben a Hera sin aletear.
+- **Aros:** cada uno da un acelerón. Pasar por el primero inicia una vuelta cronometrada a la isla; el récord se guarda.
+- **Brújula:** al volar señala el hueso y el cachorro más cercanos, el siguiente aro y la aldea.
+- **El sol:** por encima de 50 m la cera se derrite. Si se agota, las alas se cierran hasta que se enfríen.
+
+| ![Circuito de aros](Docs/vuelo.png) | ![Sobre la costa](Docs/vuelo_mar.png) |
+|---|---|
+
+![Aletazo, planeo, viraje, picado y alas plegadas](Docs/alas.png)
+
+El tacto del vuelo se ajusta en las constantes `kFlapUp`, `kCruise` y siguientes de `Core/Game.cpp`; los aros y las corrientes, en `World::placeSky()`.
 
 ## Qué toma de cada juego
 

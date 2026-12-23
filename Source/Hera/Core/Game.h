@@ -15,15 +15,19 @@ struct Input {
 
 struct Instance { int mesh = 0; V3 p; Quat q; V3 s{1, 1, 1}; bool visible = true; };
 
+struct Mark { enum Kind { Bone, Puppy, Hoop, Village } kind = Bone; float ang = 0, dist = 0; }; // ang: respecto a la cámara (rad, derecha positiva)
+
 struct Hud {
 	int hp = 4, biscuits = 0, bones = 0, puppies = 0, bossHp = 0;
 	float timer = 0;                  // contrarreloj; 0 = oculto
 	std::string message, banner;      // cartel de abajo y rótulo grande
 	bool title = true, paused = false;
+	bool flying = false; float speed = 0, altitude = 0, wax = 1; // vuelo: m/s, m y cera sin derretir
+	std::vector<Mark> marks;          // brújula
 };
 
 enum class Mode { Title, Play, Ending };
-enum LibMesh { LM_Biscuit, LM_Bone, LM_Crab, LM_Boss, LM_Urchin, LM_Heart, LM_Puppy0, LM_Turtle = LM_Puppy0 + 5, LM_Plat, LM_Timed, LM_Button, LM_Pad, LM_Ring, LM_Shadow, LM_COUNT };
+enum LibMesh { LM_Biscuit, LM_Bone, LM_Crab, LM_Boss, LM_Urchin, LM_Heart, LM_Puppy0, LM_Turtle = LM_Puppy0 + 5, LM_Plat, LM_Timed, LM_Button, LM_Pad, LM_Ring, LM_Shadow, LM_Wings, LM_Hoop, LM_Thermal, LM_COUNT };
 
 struct Player {
 	V3 p, v; float yaw = 0;
@@ -36,13 +40,15 @@ struct Player {
 	Anim anim = Anim::Idle; float animT = 0, phase = 0, lean = 0;
 	float dip = 0, dipV = 0, look = 0; // muelle del aterrizaje y dirección de la mirada
 	bool jumpHeld = false;            // el salto actual se puede acortar al soltar
+	bool flying = false, diving = false, flapQueued = false, melted = false;
+	float flapT = 9, flapCd = 0, dive = 0, bank = 0, swoop = 0, diveT = 0, heat = 0, wingOpen = 0;
 	V3 safe;
 };
 
 class Game {
 public:
 	static constexpr float kR = 32, kH = 112;
-	static constexpr int kBones = 8, kPuppies = 5, kGoalBiscuits = 50, kMaxParts = 260, kTrail = 40, kPrints = 18, kStars = 56, kBossBones = 4;
+	static constexpr int kBones = 8, kPuppies = 5, kGoalBiscuits = 50, kMaxParts = 260, kTrail = 40, kPrints = 18, kStars = 56, kWingBones = 3, kBossBones = 4;
 
 	void init(const std::string& save = "");
 	void step(float dt, const Input& in); // dt cualquiera: se subdivide internamente
@@ -58,6 +64,9 @@ public:
 	Surf footing() const;             // qué hay bajo las patas
 	V3 camPos, camLook; float camYaw = 0, camPitch = .28f;
 	bool boneGot[kBones] = {}, boneOut[kBones] = {}, puppyGot[kPuppies] = {};
+	bool wings = false;               // tiene las alas de Ícaro
+	bool wingsOut() const { return !wings && bonesCount() >= kWingBones; } // esperan en la plaza
+	int hoopNext = 0; float lapT = -1, bestLap = 0; // circuito de aros; lapT < 0 = sin empezar
 	bool headless = false;            // pruebas: no deforma la malla de Hera
 	bool wantsSave = false;           // la capa de Unreal guarda y lo pone a false
 
@@ -75,6 +84,10 @@ private:
 	void movePlayer(float dt, const Input& in, bool jumpEdge, bool spinEdge, bool crouchEdge, bool biteEdge);
 	bool biting(V3 enemy, float reach) const;
 	void bite();
+	void flap(V3 wish);
+	void fly(float dt, const Input& in, V3 wish, float mag);
+	void sky(float dt);
+	void compass();
 	void footstep(int foot, float vol);
 	void updateTrail(float dt);
 	void buildTrail();
@@ -100,11 +113,11 @@ private:
 	std::vector<float> urchinDead_;
 	std::vector<Heart> hearts_;
 	std::vector<Part> parts_[2];
-	struct Mark { V3 p, side; float age, s; }; // s: distancia recorrida
-	std::vector<Mark> marks_;         // del más reciente al más antiguo
+	struct Trace { V3 p, side; float age, s; }; // s: distancia recorrida
+	std::vector<Trace> marks_, tips_[2];         // del más reciente al más antiguo
 	struct Print { V3 p, x, y; float life = 0; }; Print prints_[kPrints]; // huellas de luz
 	struct Star { V3 p, v; float life = 0, max = 1, size = 0, rot = 0; Col c; }; Star stars_[kStars];
-	V3 flashP_, flashX_; float flash_ = 9, run_ = 0, starDebt_ = 0; size_t printN_ = 0, starN_ = 0;
+	V3 flashP_, flashX_; float flash_ = 9, run_ = 0, starDebt_ = 0; size_t printN_ = 0, starN_ = 0; float hoopCd_ = 0, draftDebt_ = 0;
 	size_t partN_[2] = {0, 0};
 	std::string msg_, ban_; float msgT_ = 0, banT_ = 0;
 	float time_ = 0, endT_ = 0, camIdle_ = 0, tickT_ = 0, camZ_ = 0;

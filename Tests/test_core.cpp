@@ -153,7 +153,7 @@ static bool pasos(Bot& b) {
 	CHECK(bright[int(Surf::Grass)] > bright[int(Surf::Sand)] * 1.5f && bright[int(Surf::Stone)] > bright[int(Surf::Wood)] * 1.5f && bright[int(Surf::Dirt)] < bright[int(Surf::Rock)]); return true;
 }
 static bool animacion(Bot& b) {
-	Dog& d = b.g.dog; const int N = int(Anim::Land) + 1; const float dt = 1 / 60.f;
+	Dog& d = b.g.dog; const int N = int(Anim::Fly) + 1; const float dt = 1 / 60.f;
 	auto pose = [](int a, float t) { PoseIn p; p.anim = Anim(a); p.t = t; p.time = 5 + t; p.speed = 1; float run = p.anim == Anim::Sprint ? 1360.f : 820.f; p.phase = std::fmod(t * run * (p.anim == Anim::Sprint ? .0145f : .021f), 2 * kPi); p.vel = {run, 0, 0}; return p; };
 	// Todas se mueven, sin valores raros ni vértices disparados.
 	for (int a = 0; a < N; a++) {
@@ -179,6 +179,39 @@ static bool animacion(Bot& b) {
 	float shut = 0; for (int i = 0; i < 300; i++) { PoseIn p; p.time = float(i) * dt; shut = std::max(shut, Dog::makePose(p).q[B_LIDL].y); } CHECK(shut > .6f);
 	b.g.headless = false; b.put(b.g.world.ground(-6000, 100)); b.in.my = 1; b.tick(30); b.in.my = -1; b.tick(4); CHECK(b.g.pl.anim == Anim::Skid); b.tick(40); CHECK(b.g.pl.anim == Anim::Run); return true;
 }
+static bool vuelo(Bot& b) {
+	Game& g = b.g; World& w = g.world; Player& p = g.pl;
+	auto tap = [&](int gap) { b.in.jump = true; b.tick(2); b.in.jump = false; b.tick(gap); };
+	auto air = [&](V3 q) { b.put(q); p.p = q; p.v = {}; p.grounded = false; p.ground = -1; p.coyote = 0; };
+	// Sin tres huesos no hay alas y el salto en el aire sigue siendo la hélice.
+	b.put(w.village); CHECK(!g.wings); b.put(w.ground(-5000, 300)); tap(10); b.in.jump = true; b.tick(3); CHECK(p.hovering && !p.flying); b.in = Input{}; b.tick(60);
+	g.boneGot[5] = g.boneGot[6] = g.boneGot[4] = true; CHECK(g.wingsOut()); b.put(w.village + V3(-350, 0, 0)); CHECK(!g.wings); b.walk(w.village, 60, 5); CHECK(g.wings && g.wantsSave); b.tick(150);
+	{ auto h = std::make_unique<Game>(); h->headless = true; h->init(g.save()); CHECK(h->wings && h->save() == g.save()); std::string old = g.save().substr(0, g.save().find(" ALAS")); auto o = std::make_unique<Game>(); o->headless = true; o->init(old); CHECK(!o->wings && o->bonesCount() == 3); }
+	// Cada pulsación sube un poco más, también las muy seguidas.
+	V3 base = w.ground(-5000, 300); b.put(base); tap(12); float z = p.p.z; for (int i = 0; i < 6; i++) { tap(20); CHECK(p.flying && p.p.z > z + 60); z = p.p.z; }
+	b.put(base); tap(12); int flaps = 0; float last = 9; for (int i = 0; i < 88; i++) { b.in.jump = i < 80 && i % 8 < 4; b.tick(); if (p.flapT < last) flaps++; last = p.flapT; } b.in = Input{}; CHECK(flaps == 10);
+	// Quieta frena y baja suave; con el stick mantiene rumbo y velocidad.
+	b.tick(150); CHECK(len2D(p.v) < 60 || p.grounded); air(base + V3(0, 0, 2500)); tap(5); b.in.my = 1; b.tick(120); CHECK(p.flying && len2D(p.v) > 900 && p.v.z > -140); float z0 = p.p.z;
+	// El picado gana velocidad y al soltarlo recupera buena parte de la altura.
+	b.in.crouch = true; b.tick(50); float low = p.p.z, fast = len2D(p.v); CHECK(p.v.z < -1500 && fast > 1500); b.in.crouch = false; float top = low; for (int i = 0; i < 90; i++) { b.tick(); top = std::max(top, p.p.z); }
+	printf("   picado: de %.0f a %.0f cm a %.0f cm/s, remonta a %.0f\n", z0, low, fast, top); CHECK(top > low + (z0 - low) * .35f && top < z0);
+	// Las corrientes suben sin aletear.
+	const Thermal& t = w.thermals[0]; air(t.p + V3(0, 0, 500)); b.in = Input{}; tap(4); z = p.p.z; b.tick(90); CHECK(p.flying && p.p.z > z + 700);
+	// El sol derrite la cera, las alas se cierran y luego se recuperan.
+	air({-5000, 300, 5600}); p.heat = 0; bool closed = false; for (int i = 0; i < 40 && !closed; i++) { tap(12); closed = p.melted; } CHECK(closed && !p.flying); for (int i = 0; i < 300 && p.melted; i++) b.tick(); CHECK(!p.melted && !p.grounded); tap(3); CHECK(p.flying);
+	// Aterriza y, al caer al agua, deja de volar.
+	b.in = Input{}; for (int i = 0; i < 1800 && !p.grounded; i++) b.tick(); CHECK(p.grounded && !p.flying); air({-10500, 0, 300}); b.tick(3); tap(3); CHECK(p.flying); for (int i = 0; i < 400 && !p.swimming; i++) b.tick(); CHECK(p.swimming && !p.flying);
+	// Los aros están despejados y un bot completa la vuelta con los mandos.
+	for (const Hoop& h : w.hoops) { CHECK(w.height(h.p.x, h.p.y) < h.p.z - 230); for (const Solid& s : w.solids) CHECK(len2D(s.c - h.p) > len2D(s.h) + 40 || s.top() < h.p.z - 120 || s.bottom() > h.p.z + 230); }
+	b.put(base); b.tick(20); b.in.jump = true; b.tick(2); b.in.jump = false; b.tick(10); float start = b.t; int n = int(w.hoops.size()), passed = 0; int wait = 0;
+	while (b.t < start + 200 && g.bestLap <= 0) {
+		V3 to = w.hoops[size_t(g.lapT < 0 ? 0 : g.hoopNext)].p; float d = b.steer(to, 200); passed = std::max(passed, g.hoopNext);
+		float need = to.z - p.p.z - 55; b.in.sprint = d > 2500; b.in.jump = false; if (--wait <= 0 && (need > d * .1f || p.grounded || p.swimming)) { b.in.jump = true; wait = 9; } b.in.crouch = need < -500 && d < -need * 1.2f; b.tick();
+	}
+	printf("   vuelta: %d/%d aros, %.0f s\n", passed, n, g.bestLap); CHECK(g.bestLap > 20 && g.bestLap < 120);
+	b.in = Input{}; tap(3); CHECK(g.hud.marks.size() >= 3); for (const Mark& m : g.hud.marks) CHECK(std::fabs(m.ang) <= kPi && m.dist > 0);
+	return true;
+}
 static bool mordisco(Bot& b) {
 	Game& g = b.g; int hp = g.pl.hp;
 	auto nip = [&] { b.in = Input{}; b.in.bite = true; b.tick(3); b.in = Input{}; b.tick(25); };
@@ -201,6 +234,7 @@ static bool caos(Bot& b) { // mandos aleatorios: nunca atraviesa el suelo, ni Na
 	Rng r(5); Game& g = b.g;
 	for (int k = 0; k < 60 * 60 * 8; k++) {
 		if (k % 11 == 0) { b.in.mx = r.range(-1, 1); b.in.my = r.range(-.6f, 1); b.in.jump = r.u() < .5f; b.in.spin = r.u() < .1f; b.in.crouch = r.u() < .15f; b.in.sprint = r.u() < .4f; b.in.bite = r.u() < .15f; b.in.camYaw = r.range(-.03f, .03f); }
+		if (k == 60 * 60 * 4) g.wings = true; // la segunda mitad, volando
 		if (k % 3600 == 0) { V3 q = g.world.crabs[size_t(k / 3600) % g.world.crabs.size()]; g.pl.p = q + V3(0, 0, 400); }
 		g.step(k % 7 == 0 ? .05f : 1 / 60.f, b.in); V3 p = g.pl.p;
 		CHECK(std::isfinite(p.x + p.y + p.z + g.camPos.x + g.camPos.z)); CHECK(p.z >= g.world.height(p.x, p.y) - 2); CHECK(len2D(p) < 13500 && p.z < 8000); CHECK(g.pl.hp >= 1 && g.pl.hp <= 4);
@@ -256,7 +290,7 @@ static bool mallas(Bot& b) { // orientación hacia fuera y dog con normales vál
 }
 
 int main(int argc, char** argv) {
-	struct T { const char* n; bool (*f)(Bot&); } ts[] = {{"camino", camino}, {"cumbre", cumbre}, {"cielo", cielo}, {"laguna", laguna}, {"ruinas", ruinas}, {"naufragio", naufragio}, {"cachorros", cachorros}, {"galletas", galletas}, {"jefe", jefe}, {"camara", camara}, {"esprint", esprint}, {"pasos", pasos}, {"mordisco", mordisco}, {"animacion", animacion}, {"partida", partida}, {"caos", caos}, {"mallas", mallas}, {"texturas", texturas}};
+	struct T { const char* n; bool (*f)(Bot&); } ts[] = {{"camino", camino}, {"cumbre", cumbre}, {"cielo", cielo}, {"laguna", laguna}, {"ruinas", ruinas}, {"naufragio", naufragio}, {"cachorros", cachorros}, {"galletas", galletas}, {"jefe", jefe}, {"camara", camara}, {"esprint", esprint}, {"pasos", pasos}, {"mordisco", mordisco}, {"vuelo", vuelo}, {"animacion", animacion}, {"partida", partida}, {"caos", caos}, {"mallas", mallas}, {"texturas", texturas}};
 	int bad = 0, ran = 0;
 	for (T& t : ts) { if (argc > 1 && std::strcmp(argv[1], t.n)) continue; auto b = std::make_unique<Bot>(); bool ok = t.f(*b); printf("%s %s\n", ok ? "OK   " : "FALLA", t.n); bad += !ok; ran++; }
 	return bad || !ran;

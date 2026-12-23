@@ -123,9 +123,10 @@ void AHeraPawn::BeginPlay()
 	}
 	for (const hera::Instance& I : Game->instances)
 	{
-		InstanceMeshes.Add(MakeMesh(Game->library[static_cast<size_t>(I.mesh)], I.mesh != hera::LM_Shadow && I.mesh != hera::LM_Ring));
+		InstanceMeshes.Add(MakeMesh(Game->library[static_cast<size_t>(I.mesh)], I.mesh != hera::LM_Shadow && I.mesh != hera::LM_Ring && I.mesh != hera::LM_Hoop && I.mesh != hera::LM_Thermal));
 	}
 	DogMesh = MakeMesh(Game->dog.mesh, true);
+	WingsMesh = MakeMesh(Game->dog.wings, true);
 	ParticleMeshes.Add(MakeMesh(Game->partSolid, false, true));
 	ParticleMeshes.Add(MakeMesh(Game->partGlow, false, true));
 	ParticleMeshes.Add(MakeMesh(Game->trail, false, true));
@@ -334,6 +335,12 @@ void AHeraPawn::SyncScene()
 	DogMesh->SetWorldTransform(FTransform(FQuat(FVector::UpVector, P.yaw), ToUE(P.p)));
 	const bool bBlink = P.invuln > 0.f && P.celebrate <= 0.f && FMath::Fmod(P.invuln, 0.16f) < 0.06f;
 	DogMesh->SetVisibility(!bBlink);
+	WingsMesh->SetVisibility(Game->wings && !bBlink);
+	if (Game->wings)
+	{
+		UpdateMesh(WingsMesh, Game->dog.wings, false);
+		WingsMesh->SetWorldTransform(DogMesh->GetComponentTransform());
+	}
 
 	UpdateMesh(ParticleMeshes[0], Game->partSolid, true);
 	UpdateMesh(ParticleMeshes[1], Game->partGlow, true);

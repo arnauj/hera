@@ -52,6 +52,7 @@ private:
 	UPROPERTY() TArray<TObjectPtr<UMaterialInterface>> Materials;
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> InstanceMeshes;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> DogMesh;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> WingsMesh;
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> ParticleMeshes;
 	UPROPERTY() TObjectPtr<USoundWaveProcedural> Wave;
 	UPROPERTY() TObjectPtr<UAudioComponent> Audio;

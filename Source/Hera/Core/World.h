@@ -18,6 +18,8 @@ struct Solid {
 };
 
 struct Sign { V3 p; std::string text; float r; };
+struct Hoop { V3 p; float yaw; };           // aro del circuito aéreo
+struct Thermal { V3 p; float top; };        // columna de aire caliente
 struct Mover { V3 a, b; float period; V3 half; int solid; }; // plataforma que va y viene
 
 class World {
@@ -38,9 +40,10 @@ public:
 	std::vector<int> timed;   // índices de sólidos que solo existen tras pulsar el botón
 	std::vector<V3> biscuits, crabs, urchins, pads, puppies, puppyHomes, altar;
 	std::vector<V3> path;     // sendero en espiral del volcán
-	V3 bones[8], spawn, village, turtle, button, arena, shipDeck;
+	std::vector<Hoop> hoops; std::vector<Thermal> thermals; // solo con las alas de Ícaro
+	V3 bones[8], wings, spawn, village, turtle, button, arena, shipDeck;
 
-	static constexpr float kArenaR = 800;
+	static constexpr float kArenaR = 800, kThermalR = 270;
 
 private:
 	std::vector<float> hgt_;
@@ -52,6 +55,7 @@ private:
 	int addBox(V3 c, V3 h, float yaw = 0, Surf surf = Surf::Stone);
 	int addCyl(V3 base, float r, float height, Surf surf = Surf::Stone);
 	void place();
+	void placeSky();
 	void meshTerrain();
 	void meshWater();
 	void scatter();

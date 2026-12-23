@@ -33,6 +33,41 @@ void soften(Mesh& m) {
 std::vector<Ring> shell(float to, int n, Col a, Col b) { std::vector<Ring> v; for (int i = 0; i <= n; i++) { float k = float(i) / float(n); v.push_back({to * k, mix(a, b, k)}); } return v; }
 }
 
+// Armazón dorado con tres capas de plumas. En reposo están abiertas en el plano YZ, con las plumas hacia abajo.
+void Dog::buildWings() {
+	Mesh& m = wingBind_; m.mat = Mat::Fur; m.surface = layer::Hair;
+	auto put = [&](const Skin& s) { while (wingSkin_.size() < m.v.size()) wingSkin_.push_back(s); };
+	const Col ivory{.9f, .86f, .76f}, honey{.86f, .5f, .13f}, gold{.95f, .55f, .1f}, leather{.2f, .085f, .03f};
+	for (int e = 0; e < 2; e++) {
+		const float s = e ? 1.f : -1.f; const V3 joint[4] = {{-13, s * 5, 70}, {-14, s * 48, 84}, {-14, s * 88, 79}, {-14, s * 114, 64}};
+		auto arm = [&](float k) { float x = clampf(k, 0, .9999f) * 3; int i = int(x); return lerp(joint[i], joint[i + 1], x - float(i)); };
+		auto weight = [&](float k) { float a = smooth(.25f, .42f, k), b = smooth(.58f, .75f, k); return Skin{{B_WINGL + e, B_WRISTL + e, B_WTIPL + e, 0}, {1 - a, a * (1 - b), a * b, 0}}; };
+		auto feather = [&](float k, float L, float W, float x, Col root, Col tip) {
+			float fan = 1.35f * std::pow(k, 1.6f) - .08f; V3 d(0, s * std::sin(fan), -std::cos(fan)), w(0, s * std::cos(fan), std::sin(fan)), o = arm(k) + V3(x, 0, 0); const int R = 7;
+			auto at = [&](int r, float u) { float t = float(r) / R, wide = W * std::sin(std::min(1.f, .18f + t * 1.1f) * kPi * .5f) * std::sqrt(std::max(0.f, 1 - std::pow(t, 5.f))); return o + d * (L * t) + w * (u * wide) + V3(-1.1f * (1 - std::fabs(u)) - 4 * t * t, 0, 0); };
+			for (float side : {-1.f, 1.f}) for (int r = 0; r < R; r++) for (float u : {-1.f, 0.f}) {
+				float t = float(r) / R; Col c = shade(mix(root, tip, smooth(.45f, 1, t)), (r % 2 ? .94f : 1.03f) * (side > 0 ? .86f : 1.f));
+				V3 off(side * .15f, 0, 0), a = at(r, u) + off, b = at(r, u + 1) + off, g = at(r + 1, u + 1) + off, h = at(r + 1, u) + off;
+				if ((dot(cross(b - a, h - a), V3(1, 0, 0)) > 0) == (side > 0)) m.quad(a, b, g, h, c); else m.quad(a, h, g, b, c);
+			}
+			put(weight(k));
+		};
+		for (int i = 0; i < 17; i++) { float k = (float(i) + .4f) / 17; feather(k, lerpf(36, 66, smooth(.15f, .85f, k)), 4.9f, 0, ivory, honey); }
+		for (int i = 0; i < 15; i++) { float k = (float(i) + .3f) / 15; feather(k, lerpf(24, 38, k), 4.6f, -2, shade(ivory, 1.05f), {.93f, .7f, .35f}); }
+		for (int i = 0; i < 15; i++) { float k = float(i) / 15; feather(k, lerpf(13, 19, k), 4.4f, -4, {.95f, .74f, .4f}, ivory); }
+		m.surface = layer::Face;
+		for (int i = 0; i < 18; i++) { float a = float(i) / 18, b = float(i + 1) / 18; m.cyl(arm(a) - V3(1.5f, 0, 0), arm(b) - V3(1.5f, 0, 0), lerpf(3.4f, 1.3f, a), lerpf(3.4f, 1.3f, b), 10, gold); put(weight((a + b) * .5f)); }
+		for (int i = 0; i < 3; i++) { m.ball(joint[i] - V3(1.5f, 0, 0), V3(1, 1, 1) * (5.2f - float(i)), 14, shade(gold, .85f)); put(weight(float(i) / 3)); }
+		for (int i = 0; i < 5; i++) { float k = .12f + .17f * float(i); m.ball(arm(k) + V3(-2, 0, -3.6f), {1.2f, 1.3f, 2.4f}, 10, {.95f, .78f, .42f}); put(weight(k)); } // cera
+		m.surface = layer::Hair;
+	}
+	m.surface = layer::Scarf; // arnés de cuero con hebilla
+	for (int i = 0; i < 32; i++) { auto P = [](int k, float r, float z) { float a = 2 * kPi * float(k % 32) / 32; return V3(1.5f + std::cos(a) * r, std::sin(a) * r, z - 2 * std::cos(a)); }; m.quad(P(i, 17.2f, 59), P(i + 1, 17.2f, 59), P(i + 1, 17.2f, 64), P(i, 17.2f, 64), leather); }
+	m.surface = layer::Face; m.box({19, 0, 59.5f}, {1.2f, 4.2f, 3.6f}, Quat(), gold, 1); m.box({20, 0, 59.5f}, {.7f, 2.4f, 1.9f}, Quat(), leather, .4f);
+	put(Skin{{B_CHEST, 0, 0, 0}, {1, 0, 0, 0}});
+	wings = m;
+}
+
 void Dog::build() {
 	std::vector<Prim> p;
 	// Tronco
@@ -199,6 +234,7 @@ void Dog::build() {
 	for (float e : {-1.f, 1.f}) cloth(knot, [e](float u, float t) { return V3(-14 - 8 * t + .7f * std::sin(t * 6 + e), e * (1.6f + 4.6f * t) + u * (1.3f + 2.6f * t) * (1 - .5f * smooth(.75f, 1, t)), 75.5f - 14 * t + u * .6f); }, 5, 9, .3f);
 	soften(knot); rigid(knot, B_KNOT);
 
+	buildWings();
 	mesh = bind_;
 	cur_ = base_ = makePose(PoseIn{});
 	skinTo(cur_, mesh);

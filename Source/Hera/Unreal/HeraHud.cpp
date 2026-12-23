@@ -61,6 +61,48 @@ namespace
 	}
 }
 
+namespace
+{
+	// Marca de la brújula: se desplaza a los lados según el ángulo con la cámara.
+	TSharedRef<SWidget> CompassMark(const hera::Game* G, int32 Index)
+	{
+		auto Get = [G, Index]() -> const hera::Mark* { return static_cast<size_t>(Index) < G->hud.marks.size() ? &G->hud.marks[static_cast<size_t>(Index)] : nullptr; };
+		auto Tint = [Get]()
+		{
+			static const FLinearColor Colors[] = { FLinearColor(1.f, 0.68f, 0.12f), FLinearColor(1.f, 0.5f, 0.62f), FLinearColor(0.3f, 0.85f, 1.f), FLinearColor(1.f, 1.f, 1.f) };
+			const hera::Mark* M = Get();
+			return FSlateColor(M ? Colors[static_cast<int32>(M->kind)] : FLinearColor::White);
+		};
+		return SNew(SBox)
+			.Padding_Lambda([Get]()
+			{
+				const hera::Mark* M = Get();
+				// Un margen de 2X en un lado desplaza X el contenido centrado. Lo que queda detrás se pega al borde.
+				const float X = M ? FMath::Clamp(M->ang / 1.6f, -1.f, 1.f) * 420.f : 0.f;
+				return FMargin(FMath::Max(0.f, 2.f * X), 0.f, FMath::Max(0.f, -2.f * X), 0.f);
+			})
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				[ SNew(SBox).WidthOverride(16.f).HeightOverride(16.f)[ SNew(SImage).Image(DotBrush()).ColorAndOpacity_Lambda(Tint) ] ]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				[
+					SNew(STextBlock)
+					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 15))
+					.ColorAndOpacity_Lambda(Tint)
+					.ShadowOffset(FVector2D(1.0, 1.0))
+					.Justification(ETextJustify::Center)
+					.Text_Lambda([Get]()
+					{
+						static const TCHAR* const Names[] = { TEXT("Hueso"), TEXT("Cachorro"), TEXT("Aro"), TEXT("Aldea") };
+						const hera::Mark* M = Get();
+						return M ? FText::FromString(FString::Printf(TEXT("%s\n%d m"), Names[static_cast<int32>(M->kind)], FMath::RoundToInt(M->dist))) : FText::GetEmpty();
+					})
+				]
+			];
+	}
+}
+
 TSharedRef<SWidget> MakeHeraHud(const hera::Game* G)
 {
 	const FLinearColor White(1.f, 1.f, 1.f), Gold(1.f, 0.68f, 0.12f), Red(1.f, 0.12f, 0.12f), Pink(1.f, 0.5f, 0.62f), Cookie(0.95f, 0.62f, 0.3f), Cyan(0.3f, 0.85f, 1.f);
@@ -127,6 +169,30 @@ TSharedRef<SWidget> MakeHeraHud(const hera::Game* G)
 				]
 			]
 
+			// Brújula y panel de vuelo
+			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(FMargin(0.f, 130.f, 0.f, 0.f))
+			[
+				SNew(SBox).WidthOverride(1000.f).Visibility_Lambda([G]() { return Show(G->hud.flying && !G->hud.paused && G->hud.bossHp <= 0); })
+				[
+					SNew(SOverlay)
+					+ SOverlay::Slot().HAlign(HAlign_Center)[ CompassMark(G, 3) ]
+					+ SOverlay::Slot().HAlign(HAlign_Center)[ CompassMark(G, 2) ]
+					+ SOverlay::Slot().HAlign(HAlign_Center)[ CompassMark(G, 1) ]
+					+ SOverlay::Slot().HAlign(HAlign_Center)[ CompassMark(G, 0) ]
+				]
+			]
+			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(36.f)
+			[
+				SNew(SBorder).BorderImage(PanelBrush()).Padding(FMargin(20.f, 12.f)).Visibility_Lambda([G]() { return Show(G->hud.flying); })
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)
+					[ Label(20, White, [G]() { return FText::FromString(FString::Printf(TEXT("Altura %d m   %d km/h"), FMath::RoundToInt(G->hud.altitude), FMath::RoundToInt(G->hud.speed * 3.6f))); }) ]
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left).Padding(0.f, 6.f, 0.f, 0.f)
+					[ SNew(SBox).Visibility_Lambda([G]() { return Show(G->hud.wax < 0.99f); })[ Label(20, Red, [G]() { return FText::FromString(FString::Printf(TEXT("Cera %d%%"), FMath::RoundToInt(G->hud.wax * 100.f))); }) ] ]
+				]
+			]
+
 			// Rótulo grande
 			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(FMargin(80.f, 0.f, 80.f, 380.f))
 			[
@@ -165,7 +231,7 @@ TSharedRef<SWidget> MakeHeraHud(const hera::Game* G)
 					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
 					[ Label(48, Gold, []() { return FText::FromString(TEXT("PAUSA")); }) ]
 					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 20.f, 0.f, 0.f)
-					[ Label(22, White, []() { return FText::FromString(TEXT("Espacio / A: saltar (otra vez en el aire y mantener: planear)\nMayús / RT: esprintar a cuatro patas\nCtrl / LT: agacharse, pisotón en el aire\nClic izq. / E / X: cola tornado\nClic der. / F / B: morder\nR / LB: centrar cámara\n\nP / Start: seguir        Q / Y: salir")); }) ]
+					[ Label(22, White, []() { return FText::FromString(TEXT("Espacio / A: saltar (otra vez en el aire y mantener: planear)\nMayús / RT: esprintar a cuatro patas\nCtrl / LT: agacharse, pisotón en el aire\nClic izq. / E / X: cola tornado\nClic der. / F / B: morder\n\nCon las alas de Ícaro, en el aire:\nEspacio / A: aletazo (mantener: planear más)\nCtrl / LT: picado, soltar para remontar\nMayús / RT: vuelo rápido\nR / LB: centrar cámara\n\nP / Start: seguir        Q / Y: salir")); }) ]
 				]
 			]
 		];
