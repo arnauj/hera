@@ -30,7 +30,7 @@ namespace
 	FQuat ToUE(const hera::Quat& Q) { return FQuat(Q.x, Q.y, Q.z, Q.w); }
 
 	// Mismo orden que hera::Mat. Los crea Scripts/generar_materiales.py.
-	const TCHAR* const MaterialNames[] = { TEXT("M_Terreno"), TEXT("M_Follaje"), TEXT("M_Objeto"), TEXT("M_Pelo"), TEXT("M_Oro"), TEXT("M_Brillo"), TEXT("M_Agua"), TEXT("M_Detalle") };
+	const TCHAR* const MaterialNames[] = { TEXT("M_Terreno"), TEXT("M_Follaje"), TEXT("M_Objeto"), TEXT("M_Pelo"), TEXT("M_Oro"), TEXT("M_Brillo"), TEXT("M_Agua"), TEXT("M_Detalle"), TEXT("M_Estela") };
 	static_assert(UE_ARRAY_COUNT(MaterialNames) == static_cast<int32>(hera::Mat::COUNT), "Falta un material");
 }
 

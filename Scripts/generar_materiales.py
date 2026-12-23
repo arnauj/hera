@@ -243,6 +243,19 @@ def glow():
     b.done()
 
 
+def trail():
+    # Luz translúcida: tapa un poco el fondo para que el color no se lave a pleno sol. El alfa la desvanece.
+    b = Builder("M_Estela", "Luz")
+    b.set(blend_mode=BLEND.BLEND_TRANSLUCENT, shading_model=SHADING.MSM_UNLIT, two_sided=True)
+    b.hlsl("""
+        float a = Texture2DSample(Tex, TexSampler, float2(P.x + P.y, P.z * 1.7) / 160 - T * float2(0.9, 0.35)).g;
+        float core = A * A * A;
+        return lerp(C, float3(1, 0.9, 0.6), core * 0.5) * (1.4 + 7 * core) * (0.65 + 0.7 * a);
+    """, 3, MP.MP_EMISSIVE_COLOR, Tex=(b.tex, ""), P=(b.pos, ""), T=(b.time, ""), A=(b.color, "A"), **rgb(b))
+    b.hlsl("return saturate(A * 1.7);", 1, MP.MP_OPACITY, A=(b.color, "A"))
+    b.done()
+
+
 def water():
     b = Builder("M_Agua", "Agua")
     b.set(blend_mode=BLEND.BLEND_TRANSLUCENT, tangent_space_normal=False, two_sided=True,
@@ -269,6 +282,6 @@ def water():
 
 
 masks = import_masks()
-for make in (terrain, foliage, prop, detail, fur, gold, glow, water):
+for make in (terrain, foliage, prop, detail, fur, gold, glow, trail, water):
     make()
 unreal.log("HERA: materiales listos")

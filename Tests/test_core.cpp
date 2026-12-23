@@ -130,13 +130,13 @@ static bool camara(Bot& b) { // en la arena, la cámara nunca queda dentro del s
 static bool esprint(Bot& b) {
 	Game& g = b.g; g.headless = false; V3 a = g.world.ground(-6700, -120); b.put(a);
 	auto low = [&](float x0, float x1) { float z = 1e9f; for (const Vtx& v : g.dog.mesh.v) if (v.p.x > x0 && v.p.x < x1) z = std::min(z, v.p.z); return z; };
-	auto lit = [&] { float w = 0; for (size_t i = 0; i < g.trail.v.size(); i += 4) w = std::max(w, len(g.trail.v[i].p - g.trail.v[i + 1].p)); return w; };
+	auto lit = [&] { float w = 0; for (size_t i = 0; i < g.trail.v.size(); i++) w = std::max(w, g.trail.v[i].a); return w; };
 	b.in.my = 1; b.tick(40); float run = len2D(g.pl.v); CHECK(run > 780 && run < 840 && g.pl.anim == Anim::Run && lit() < .01f); int s0 = g.steps; b.tick(60); int walkSteps = g.steps - s0;
-	b.put(a); b.in.my = 1; b.in.sprint = true; b.tick(40); CHECK(len2D(g.pl.v) > 1300 && g.pl.anim == Anim::Sprint && lit() > 8 && g.fov > 80); s0 = g.steps;
+	b.put(a); b.in.my = 1; b.in.sprint = true; b.tick(40); CHECK(len2D(g.pl.v) > 1300 && g.pl.anim == Anim::Sprint && lit() > .8f && g.fov > 80); s0 = g.steps;
 	float front = 1e9f, back = 1e9f, top = 0; for (int i = 0; i < 60; i++) { b.tick(); front = std::min(front, low(18, 60)); back = std::min(back, low(-60, 0)); for (const Vtx& v : g.dog.mesh.v) top = std::max(top, v.p.z); }
 	printf("   patas delanteras a %.1f cm del suelo, traseras a %.1f; altura %.0f; pasos/s %d corriendo, %d al galope\n", front, back, top, walkSteps, g.steps - s0);
 	CHECK(front > -7 && front < 7 && back > -7 && back < 7); CHECK(top < 112); CHECK(g.steps - s0 > walkSteps);
-	b.in.sprint = false; b.tick(40); CHECK(len2D(g.pl.v) < 840 && g.pl.anim == Anim::Run && lit() < .01f && g.fov < 76);
+	b.in.sprint = false; b.tick(70); CHECK(len2D(g.pl.v) < 840 && g.pl.anim == Anim::Run && lit() < .01f && g.fov < 76);
 	b.in = Input{}; b.in.sprint = true; b.tick(30); CHECK(!g.pl.sprinting && g.pl.anim == Anim::Idle); return true; // sin dirección no esprinta
 }
 static bool pasos(Bot& b) {
@@ -151,6 +151,33 @@ static bool pasos(Bot& b) {
 	float bright[int(Surf::COUNT)]; // brillo medio: cruces por cero ponderados
 	for (int s = 0; s < int(Surf::COUNT); s++) { Synth y; y.music = false; std::vector<int16_t> a(22050 * 2); y.step(Surf(s), 0); y.render(a.data(), 22050); double e = 0, d = 0; int pk = 0; for (size_t i = 2; i < a.size(); i += 2) { e += double(a[i]) * a[i]; double q = a[i] - a[i - 2]; d += q * q; pk = std::max(pk, std::abs(int(a[i]))); } bright[s] = float(std::sqrt(d / e)); printf("   superficie %d: pico %d, brillo %.3f\n", s, pk, double(bright[s])); CHECK(pk > 1500 && pk < 24000); }
 	CHECK(bright[int(Surf::Grass)] > bright[int(Surf::Sand)] * 1.5f && bright[int(Surf::Stone)] > bright[int(Surf::Wood)] * 1.5f && bright[int(Surf::Dirt)] < bright[int(Surf::Rock)]); return true;
+}
+static bool animacion(Bot& b) {
+	Dog& d = b.g.dog; const int N = int(Anim::Land) + 1; const float dt = 1 / 60.f;
+	auto pose = [](int a, float t) { PoseIn p; p.anim = Anim(a); p.t = t; p.time = 5 + t; p.speed = 1; float run = p.anim == Anim::Sprint ? 1360.f : 820.f; p.phase = std::fmod(t * run * (p.anim == Anim::Sprint ? .0145f : .021f), 2 * kPi); p.vel = {run, 0, 0}; return p; };
+	// Todas se mueven, sin valores raros ni vértices disparados.
+	for (int a = 0; a < N; a++) {
+		d.animate(pose(a, 0), 0); std::vector<Vtx> first = d.mesh.v; float moved = 0, far = 0;
+		for (int i = 1; i <= 40; i++) { d.animate(pose(a, float(i) * dt), dt); for (size_t k = 0; k < first.size(); k += 7) { const Vtx& v = d.mesh.v[k]; CHECK(std::isfinite(v.p.x + v.p.y + v.p.z + v.n.x)); moved = std::max(moved, len(v.p - first[k].p)); far = std::max(far, len(v.p - V3(0, 0, 58))); } }
+		if (moved < 3 || far > 125) { printf("   animación %d: se mueve %.1f, alcanza %.0f\n", a, moved, far); CHECK(false); }
+	}
+	// Ningún cambio de estado da un tirón, ni siquiera a mitad de una voltereta.
+	for (int a = 0; a < N; a++) for (int c : {int(Anim::Idle), int(Anim::Run), int(Anim::Sprint), int(Anim::Fall), int(Anim::Hover)}) if (a != c) {
+		d.animate(pose(a, .2f), 0); for (int i = 1; i < 8; i++) d.animate(pose(a, .2f + float(i) * dt), dt);
+		float jump = 0; for (int i = 0; i < 12; i++) { std::vector<Vtx> was = d.mesh.v; d.animate(pose(c, float(i) * dt), dt); for (size_t k = 0; k < was.size(); k += 31) jump = std::max(jump, len(d.mesh.v[k].p - was[k].p)); }
+		if (jump > 48) { printf("   de %d a %d: salto de %.0f cm\n", a, c, jump); CHECK(false); }
+	}
+	// Las patas pisan el suelo justo cuando suena el paso y nunca lo atraviesan.
+	struct Gait { Anim a; float speed; int feet; const float* falls; } gaits[] = {{Anim::Run, .3f, 2, kRunFalls}, {Anim::Run, 1, 2, kRunFalls}, {Anim::Crouch, .3f, 2, kRunFalls}, {Anim::Sprint, 1, 4, kGallopFalls}};
+	for (const Gait& g : gaits) {
+		PoseIn p; p.anim = g.a; p.speed = g.speed; p.time = 5; float deep = 9;
+		for (int i = 0; i < 48; i++) { p.phase = float(i) * kPi / 24; d.animate(p, 0); for (const Vtx& v : d.mesh.v) deep = std::min(deep, v.p.z); }
+		float worst = 0; for (int f = 0; f < g.feet; f++) { p.phase = g.falls[f] + .12f; d.animate(p, 0); float z = 1e9f; for (const Vtx& v : d.mesh.v) if ((v.p.y > 0) == (f % 2 == 1)) z = std::min(z, v.p.z); worst = std::max(worst, std::fabs(z)); }
+		printf("   marcha %d a %.1f: hunde %.1f cm, contacto a %.1f cm\n", int(g.a), g.speed, -deep, worst); CHECK(deep > -4 && worst < 4);
+	}
+	// Parpadea, y al frenar en seco derrapa.
+	float shut = 0; for (int i = 0; i < 300; i++) { PoseIn p; p.time = float(i) * dt; shut = std::max(shut, Dog::makePose(p).q[B_LIDL].y); } CHECK(shut > .6f);
+	b.g.headless = false; b.put(b.g.world.ground(-6000, 100)); b.in.my = 1; b.tick(30); b.in.my = -1; b.tick(4); CHECK(b.g.pl.anim == Anim::Skid); b.tick(40); CHECK(b.g.pl.anim == Anim::Run); return true;
 }
 static bool mordisco(Bot& b) {
 	Game& g = b.g; int hp = g.pl.hp;
@@ -229,7 +256,7 @@ static bool mallas(Bot& b) { // orientación hacia fuera y dog con normales vál
 }
 
 int main(int argc, char** argv) {
-	struct T { const char* n; bool (*f)(Bot&); } ts[] = {{"camino", camino}, {"cumbre", cumbre}, {"cielo", cielo}, {"laguna", laguna}, {"ruinas", ruinas}, {"naufragio", naufragio}, {"cachorros", cachorros}, {"galletas", galletas}, {"jefe", jefe}, {"camara", camara}, {"esprint", esprint}, {"pasos", pasos}, {"mordisco", mordisco}, {"partida", partida}, {"caos", caos}, {"mallas", mallas}, {"texturas", texturas}};
+	struct T { const char* n; bool (*f)(Bot&); } ts[] = {{"camino", camino}, {"cumbre", cumbre}, {"cielo", cielo}, {"laguna", laguna}, {"ruinas", ruinas}, {"naufragio", naufragio}, {"cachorros", cachorros}, {"galletas", galletas}, {"jefe", jefe}, {"camara", camara}, {"esprint", esprint}, {"pasos", pasos}, {"mordisco", mordisco}, {"animacion", animacion}, {"partida", partida}, {"caos", caos}, {"mallas", mallas}, {"texturas", texturas}};
 	int bad = 0, ran = 0;
 	for (T& t : ts) { if (argc > 1 && std::strcmp(argv[1], t.n)) continue; auto b = std::make_unique<Bot>(); bool ok = t.f(*b); printf("%s %s\n", ok ? "OK   " : "FALLA", t.n); bad += !ok; ran++; }
 	return bad || !ran;

@@ -23,7 +23,7 @@ GENERATOR="$ROOT/Scripts/generar_materiales.py"
 
 materiales_completos() {
 	local asset png
-	for asset in Terreno Follaje Objeto Pelo Oro Brillo Agua Detalle; do
+	for asset in Terreno Follaje Objeto Pelo Oro Brillo Agua Detalle Estela; do
 		[ -s "$MATERIALS/M_$asset.uasset" ] || return 1
 	done
 	for asset in Suelo Objetos Fibras Detalles Luz Agua; do

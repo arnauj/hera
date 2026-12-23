@@ -11,6 +11,15 @@ Plataformas 3D para **Unreal Engine 5** en **Linux**. Hera, una foxterrier de pe
 | ![Esprint](Docs/esprint.png) | ![Mordisco](Docs/mordisco.png) |
 
 <details>
+<summary>Hera de cerca y sus animaciones</summary>
+
+![Hera de cerca](Docs/hera_detalle.png)
+
+![Andar, correr, galopar, saltos, ataques y gestos](Docs/animaciones.png)
+
+</details>
+
+<details>
 <summary>Renders anteriores de la isla</summary>
 
 ![Aldea](Docs/aldea.png)
@@ -39,7 +48,7 @@ Hace falta una GPU con Vulkan y SM6. Si va lento, prueba `Scripts/jugar.sh -wind
 
 ## Texturas
 
-Los seis PNG de `Texturas/` ya están incluidos. Al jugar o empaquetar, el editor los importa en `Content/Materials/` y genera los ocho materiales. Los cambios en los PNG o en `Scripts/generar_materiales.py` se aplican al volver a ejecutar `Scripts/jugar.sh` o `Scripts/empaquetar.sh`.
+Los seis PNG de `Texturas/` ya están incluidos. Al jugar o empaquetar, el editor los importa en `Content/Materials/` y genera los nueve materiales (el de la estela del esprint, `M_Estela`, reutiliza T_Luz). Los cambios en los PNG o en `Scripts/generar_materiales.py` se aplican al volver a ejecutar `Scripts/jugar.sh` o `Scripts/empaquetar.sh`.
 
 Cada canal es una máscara lineal. Los colores proceden de las mallas y el material ajusta el detalle de cada superficie.
 
@@ -85,6 +94,7 @@ El Rey Cangrejo despierta con 4 huesos. La partida se guarda sola en `Saved/hera
 ## Código
 
 - `Source/Hera/Core/`: el juego entero en C++ sin dependencias (isla, físicas, enemigos, cámara, modelo y animación de Hera, sonido). Todo se genera por código: no hay modelos, texturas ni audios de terceros.
+- `Core/Dog.cpp` esculpe a Hera y `Core/DogAnim.cpp` la anima: cada pose se calcula con cinemática inversa para que las patas pisen el suelo, y las orejas, la cola y el pañuelo cuelgan de muelles. El destello del esprint está en `Game::updateTrail`.
 - `Source/Hera/Unreal/`: la capa que lee los mandos, dibuja, suena y muestra el marcador.
 - `Scripts/generar_materiales.py`: crea los materiales en `Content/Materials`.
 - `Tests/probar.sh`: compila el núcleo **sin Unreal** y lanza bots que consiguen los huesos con los mismos mandos que una persona.

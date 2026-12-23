@@ -34,6 +34,7 @@ struct Player {
 	float coyote = 0, buffer = 0, hover = 0, spinT = 0, spinCd = 0, invuln = 0, chainT = 0, poundStun = 0, poundBoost = 0, biteT = 0, biteCd = 0, noCtrl = 0, celebrate = 0;
 	int chain = 0;
 	Anim anim = Anim::Idle; float animT = 0, phase = 0, lean = 0;
+	float dip = 0, dipV = 0, look = 0; // muelle del aterrizaje y dirección de la mirada
 	bool jumpHeld = false;            // el salto actual se puede acortar al soltar
 	V3 safe;
 };
@@ -41,7 +42,7 @@ struct Player {
 class Game {
 public:
 	static constexpr float kR = 32, kH = 112;
-	static constexpr int kBones = 8, kPuppies = 5, kGoalBiscuits = 50, kMaxParts = 260, kTrail = 32, kBossBones = 4;
+	static constexpr int kBones = 8, kPuppies = 5, kGoalBiscuits = 50, kMaxParts = 260, kTrail = 40, kPrints = 18, kStars = 56, kBossBones = 4;
 
 	void init(const std::string& save = "");
 	void step(float dt, const Input& in); // dt cualquiera: se subdivide internamente
@@ -76,6 +77,8 @@ private:
 	void bite();
 	void footstep(int foot, float vol);
 	void updateTrail(float dt);
+	void buildTrail();
+	void star(V3 p, V3 v, float size, float life, Col c);
 	void collide(bool wasGrounded);
 	void land(float impact);
 	void hurt(V3 from);
@@ -84,7 +87,7 @@ private:
 	void bossHit();
 	void giveBone(int i);
 	void camera(float dt, const Input& in);
-	void animatePlayer(float dt, float stick);
+	void animatePlayer(float dt, const Input& in);
 	void burst(V3 p, int n, Col c, float speed, float size, bool glow, float grav = 900);
 	void updateParts(float dt);
 	void buildLibrary();
@@ -97,8 +100,11 @@ private:
 	std::vector<float> urchinDead_;
 	std::vector<Heart> hearts_;
 	std::vector<Part> parts_[2];
-	struct Mark { V3 p, side; float age; };
+	struct Mark { V3 p, side; float age, s; }; // s: distancia recorrida
 	std::vector<Mark> marks_;         // del más reciente al más antiguo
+	struct Print { V3 p, x, y; float life = 0; }; Print prints_[kPrints]; // huellas de luz
+	struct Star { V3 p, v; float life = 0, max = 1, size = 0, rot = 0; Col c; }; Star stars_[kStars];
+	V3 flashP_, flashX_; float flash_ = 9, run_ = 0, starDebt_ = 0; size_t printN_ = 0, starN_ = 0;
 	size_t partN_[2] = {0, 0};
 	std::string msg_, ban_; float msgT_ = 0, banT_ = 0;
 	float time_ = 0, endT_ = 0, camIdle_ = 0, tickT_ = 0, camZ_ = 0;

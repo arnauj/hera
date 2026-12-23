@@ -11,7 +11,7 @@ inline Col mix(Col a, Col b, float t) { return {lerpf(a.r, b.r, t), lerpf(a.g, b
 inline Col shade(Col a, float k) { return {a.r * k, a.g * k, a.b * k}; }
 
 // Cada valor corresponde a un material de /Game/Materials (ver HeraPawn.cpp).
-enum class Mat : int { Ground, Foliage, Prop, Fur, Gold, Glow, Water, Detail, COUNT };
+enum class Mat : int { Ground, Foliage, Prop, Fur, Gold, Glow, Water, Detail, Trail, COUNT };
 
 // Canal de textura dentro de cada material (ver generar_materiales.py).
 namespace layer {
@@ -26,7 +26,7 @@ constexpr float Energy = 0, Lava = 1, Spark = 2;
 struct Vtx {
 	V3 p, n;
 	Col c;
-	float a = 0; // viento (Foliage), profundidad (Water) o roca (Ground)
+	float a = 0; // viento (Foliage), profundidad (Water), roca (Ground) u opacidad (Trail)
 	float surface = 0;
 };
 

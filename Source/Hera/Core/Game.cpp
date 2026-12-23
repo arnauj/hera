@@ -11,7 +11,7 @@ constexpr float kRun = 820, kSprint = 1360, kAccel = 5200, kAirAccel = 2300, kGr
 constexpr float kJump[3] = {890, 1030, 1330};
 constexpr float kBackflip = 1360, kLongUp = 780, kLongFwd = 1320, kKickUp = 1010, kKickOut = 620, kPoundJump = 1480, kPadUp = 2450;
 constexpr float kHoverTime = 1.15f, kWalkable = .68f, kStep = 32, kTimed = 16;
-constexpr float kCrabR = 48, kTrailLife = .38f;
+constexpr float kCrabR = 48, kTrailLife = .42f, kPrintLife = .9f;
 const Col kDust{.75f, .66f, .5f}, kSpark{1, .7f, .15f}, kFoam{.8f, .92f, 1};
 const char* const kBoneNames[Game::kBones] = {"Cumbre del volcán", "Islas del cielo", "La manada reunida", "Galletera mayor", "Carrera en la laguna", "Paredes gemelas", "Vigía del naufragio", "El Rey Cangrejo"};
 V3 fwd(float yaw) { return {std::cos(yaw), std::sin(yaw), 0}; }
@@ -44,9 +44,7 @@ void Game::init(const std::string& s) {
 		for (Vtx& v : m.v) v.surface = g ? layer::Spark : layer::Biscuit;
 		for (int i = 0; i < kMaxParts; i++) { int o = i * 6; for (int q : {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5}) m.t.push_back(o + q); }
 	}
-	trail.mat = Mat::Glow; trail.v.assign(size_t(3 * 2 * 2 * kTrail), Vtx{}); // 3 cintas de dos caras
-	for (Vtx& v : trail.v) v.surface = layer::Spark;
-	for (int k = 0; k < 3; k++) for (int i = 0; i + 1 < kTrail; i++) { int o = (k * kTrail + i) * 4; trail.t.insert(trail.t.end(), {o, o + 1, o + 4, o + 1, o + 5, o + 4, o + 2, o + 6, o + 3, o + 3, o + 6, o + 7}); }
+	buildTrail();
 	camYaw = 0; camera(1, Input{}); camPos = camLook - V3(600, 0, -200);
 	updateParts(0); updateTrail(0); dog.animate(PoseIn{}, 0); sync();
 }
@@ -78,7 +76,7 @@ void Game::step(float dt, const Input& in) {
 	int n = std::max(1, int(std::ceil(dt * 120 - .01f)));
 	for (int i = 0; i < n; i++) tick(dt / float(n), in, je && i == 0, se && i == 0, ce && i == 0, be && i == 0);
 	camera(dt, in);
-	animatePlayer(dt, std::sqrt(in.mx * in.mx + in.my * in.my));
+	animatePlayer(dt, in);
 	updateParts(dt); updateTrail(dt); sync();
 }
 
@@ -108,7 +106,8 @@ void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce, bool
 
 	// --- Esprint: arranca en el suelo y conserva el impulso en el aire ---
 	bool dash = in.sprint && mag > .1f && !in.crouch && !P.swimming && !P.hovering && !P.pounding && P.noCtrl <= 0 && (P.grounded || P.sprinting);
-	if (dash && !P.sprinting) { synth.play(Sfx::Dash); burst(P.p + V3(0, 0, 40), 18, kSpark, 380, 9, true, 200); }
+	if (dash && !P.sprinting) { synth.play(Sfx::Dash); flash_ = 0; flashP_ = P.p + V3(0, 0, 45); flashX_ = norm({P.v.x, P.v.y, 0}); if (len(flashX_) < .5f) flashX_ = fwd(P.yaw);
+		for (int i = 0; i < 16; i++) { float a = float(i) * kPi / 8; V3 o = V3(-flashX_.y, flashX_.x, 0) * std::cos(a) + V3(0, 0, std::sin(a)); star(flashP_ + o * 20, o * rng_.range(180, 420) - flashX_ * 120, rng_.range(9, 18), rng_.range(.3f, .6f), kSpark); } }
 	P.sprinting = dash;
 	const float top = dash ? kSprint : kRun;
 
@@ -174,7 +173,7 @@ void Game::movePlayer(float dt, const Input& in, bool je, bool se, bool ce, bool
 }
 
 void Game::land(float impact) {
-	Player& P = pl;
+	Player& P = pl; P.dipV += clampf(-impact * .02f, 0, 30);
 	if (P.pounding) {
 		P.pounding = false; P.poundStun = .16f; P.poundBoost = .5f; stomped_ = true;
 		synth.play(Sfx::Pound); burst(P.p, 22, kDust, 420, 15, false, 250);
@@ -193,6 +192,11 @@ Surf Game::footing() const {
 void Game::footstep(int foot, float vol) {
 	static const Col dust[int(Surf::COUNT)] = {{.85f, .7f, .42f}, {.2f, .42f, .08f}, {.6f, .44f, .27f}, {.4f, .37f, .34f}, {.2f, .17f, .17f}, {.6f, .45f, .3f}, {.7f, .66f, .58f}, {.8f, .75f, .6f}, {.3f, .8f, 1}, {.8f, .92f, 1}};
 	stepSurf = footing(); steps++; synth.step(stepSurf, foot, vol);
+	if (pl.sprinting) { // huella de luz donde ha pisado cada pata
+		V3 n = pl.ground >= 0 ? V3(0, 0, 1) : world.normal(pl.p.x, pl.p.y), f = fwd(pl.yaw), x = norm(f - n * dot(f, n)), y = cross(n, x);
+		Print& q = prints_[printN_++ % size_t(kPrints)]; q.x = x; q.y = y; q.life = kPrintLife;
+		q.p = pl.p + x * (foot < 2 ? 2.f : 32.f) + y * (foot % 2 ? 10.f : -10.f) + n * 2.5f;
+	}
 	if (len2D(pl.v) > 500) burst(pl.p, pl.sprinting ? 4 : 2, dust[int(stepSurf)], pl.sprinting ? 190 : 90, stepSurf == Surf::Water ? 8 : 7, false, stepSurf == Surf::Water ? 900 : 120);
 }
 
@@ -424,31 +428,42 @@ void Game::camera(float dt, const Input& in) {
 	camPos.z = std::max(camPos.z, world.height(camPos.x, camPos.y) + 40); lift(camPos);
 }
 
-void Game::animatePlayer(float dt, float stick) {
-	Player& P = pl; P.animT += dt; float sp = len2D(P.v);
+void Game::animatePlayer(float dt, const Input& ctl) {
+	Player& P = pl; P.animT += dt; const float sp = len2D(P.v), stick = std::sqrt(ctl.mx * ctl.mx + ctl.my * ctl.my);
+	const V3 f = fwd(P.yaw), side(-f.y, f.x, 0), cf = fwd(camYaw), wish = cf * ctl.my + V3(-cf.y, cf.x, 0) * ctl.mx;
+	bool brake = P.grounded && ((stick > .1f && dot(wish, P.v) < -.35f * stick * sp) || (stick <= .1f && P.anim != Anim::Idle)) && sp > (P.anim == Anim::Skid ? 120.f : 420.f);
+	for (float left = dt; left > 1e-5f; left -= 1 / 120.f) { float h = std::min(left, 1 / 120.f); P.dipV += (-P.dip * 300 - P.dipV * 19) * h; P.dip = clampf(P.dip + P.dipV * h, -.25f, 1); }
 	if (P.celebrate > 0 && P.grounded) setAnim(Anim::Victory);
 	else if (P.spinT > 0) setAnim(Anim::Spin);
 	else if (P.biteT > 0 && !(P.sprinting && P.grounded)) setAnim(Anim::Bite);
 	else if (P.swimming) setAnim(Anim::Swim);
 	else if (P.grounded) {
-		if (P.poundStun > 0) setAnim(Anim::Pound);
+		if (P.poundStun > 0) setAnim(Anim::Land);
 		else if (prevCrouch_) setAnim(Anim::Crouch);
+		else if (brake) { if (P.anim != Anim::Skid) burst(P.p + f * 20, 8, kDust, 200, 9, false, 60); setAnim(Anim::Skid); }
 		else if (P.sprinting && sp > 500) setAnim(Anim::Sprint);
 		else if (sp > 60 && (stick > .1f || sp > 200)) setAnim(Anim::Run); else setAnim(Anim::Idle);
 	} else if (P.pounding) setAnim(Anim::Pound);
 	else if (P.hovering) setAnim(Anim::Hover);
 	else if (P.wallT > .08f && P.v.z < 0) setAnim(Anim::WallSlide);
 	else if (P.anim == Anim::Hurt || P.anim == Anim::LongJump || (P.anim == Anim::Triple && P.animT < .8f) || (P.anim == Anim::Backflip && P.animT < .75f)) {}
-	else if (P.v.z < -150 || P.anim == Anim::Run || P.anim == Anim::Sprint || P.anim == Anim::Bite || P.anim == Anim::Idle || P.anim == Anim::Hover || P.anim == Anim::Spin || P.anim == Anim::Crouch || P.anim == Anim::WallSlide || P.anim == Anim::Swim || P.anim == Anim::Victory) setAnim(Anim::Fall);
+	else if (P.v.z < -150 || P.anim == Anim::Run || P.anim == Anim::Skid || P.anim == Anim::Land || P.anim == Anim::Sprint || P.anim == Anim::Bite || P.anim == Anim::Idle || P.anim == Anim::Hover || P.anim == Anim::Spin || P.anim == Anim::Crouch || P.anim == Anim::WallSlide || P.anim == Anim::Swim || P.anim == Anim::Victory) setAnim(Anim::Fall);
 	if (P.grounded) { // una pisada por cada pata que toca el suelo
-		bool gallop = P.anim == Anim::Sprint; float a = P.phase, b = a + sp * dt * (gallop ? .0145f : .021f);
+		bool gallop = P.anim == Anim::Sprint; float a = P.phase, b = a + sp * dt * (gallop ? .0145f : lerpf(.042f, .021f, smooth(150, 700, sp))); // andando, pasos más cortos
 		const float* falls = gallop ? kGallopFalls : kRunFalls; int n = gallop ? 4 : 2;
 		if (gallop || P.anim == Anim::Run || (P.anim == Anim::Crouch && sp > 60)) for (int i = 0; i < n; i++)
 			if (std::floor((b - falls[i]) / (2 * kPi)) > std::floor((a - falls[i]) / (2 * kPi))) footstep(i, P.anim == Anim::Crouch ? .4f : gallop ? (i < 2 ? .85f : 1.05f) : lerpf(.5f, 1.f, clampf(sp / kRun, 0, 1)));
 		P.phase = std::fmod(b, 2 * kPi);
 	}
 	synth.hover = P.hovering;
-	PoseIn in; in.anim = P.anim; in.t = P.animT; in.phase = P.phase; in.speed = clampf(sp / kRun, 0, 1); in.time = time_; in.lean = P.lean; in.jaw = P.biteT > kBiteTime - kBiteSnap ? .95f : 0;
+	// La mirada busca algo interesante delante: enemigos, huesos o cachorros.
+	float bd = 950, goal = 0;
+	auto notice = [&](V3 q) { V3 d = q - P.p; float l = len(d), a = wrapPi(std::atan2(d.y, d.x) - P.yaw); if (l < bd && l > 60 && std::fabs(a) < 1.7f) { bd = l; goal = clampf(a, -1.1f, 1.1f); } };
+	for (const Crab& c : crabs) if (c.dead <= 0) notice(c.p);
+	for (int i = 0; i < kBones; i++) if (boneOut[i] && !boneGot[i]) notice(world.bones[i]);
+	for (int i = 0; i < kPuppies; i++) if (!puppyGot[i]) notice(world.puppies[size_t(i)]);
+	P.look = lerpf(P.look, goal, 1 - std::exp(-dt * 5));
+	PoseIn in; in.anim = P.anim; in.vz = P.v.z; in.dip = P.dip; in.look = P.look; in.vel = {dot(P.v, f), dot(P.v, side), P.v.z}; in.t = P.animT; in.phase = P.phase; in.speed = clampf(sp / kRun, 0, 1); in.time = time_; in.lean = P.lean; in.jaw = P.biteT > kBiteTime - kBiteSnap ? .95f : 0;
 	if (!headless) dog.animate(in, dt);
 }
 
@@ -470,22 +485,83 @@ void Game::updateParts(float dt) {
 	}
 }
 
-void Game::updateTrail(float dt) { // tres cintas de luz que se afilan hacia la cola
+// ---------------------------------------------------------------- Destello del esprint
+// Todo va en una sola malla translúcida: el alfa de cada vértice vale 1 en el núcleo y 0 en los bordes.
+namespace {
+constexpr int kRibbons = 6, kPadSeg = 8, kPads = 5, kFlashSeg = 40;
+constexpr size_t kStarV = 9, kFlashV = size_t(3 * kFlashSeg);
+// Reposo, almohadilla central y cuatro dedos: centro y radios (cm).
+constexpr float kPad[kPads][4] = {{-2, 0, 5.2f, 6}, {5.5f, -7, 3.2f, 2.5f}, {8.8f, -2.5f, 3.5f, 2.5f}, {8.8f, 2.5f, 3.5f, 2.5f}, {5.5f, 7, 3.2f, 2.5f}};
+Col heat(float k) { // blanco dorado -> naranja -> magenta -> violeta
+	const Col c[4] = {{1, .86f, .45f}, {1, .42f, .06f}, {.85f, .08f, .22f}, {.3f, .05f, .5f}};
+	float x = clampf(k, 0, 1) * 3; int i = std::min(2, int(x)); return mix(c[i], c[i + 1], x - float(i));
+}
+}
+
+void Game::buildTrail() {
+	trail = Mesh{}; trail.mat = Mat::Trail; trail.shadow = false; std::vector<int>& t = trail.t;
+	const int kP = int(kPrints), kS = int(kStars);
+	for (int r = 0; r < kRibbons; r++) for (int i = 0; i + 1 < kTrail; i++) for (int j = 0; j < 2; j++) { int o = (r * kTrail + i) * 3 + j; t.insert(t.end(), {o, o + 1, o + 3, o + 1, o + 4, o + 3}); }
+	int o = kRibbons * kTrail * 3;
+	for (int p = 0; p < kP * kPads; p++, o += 1 + 2 * kPadSeg) for (int i = 0; i < kPadSeg; i++) { int a = o + 1 + i, b = o + 1 + (i + 1) % kPadSeg; t.insert(t.end(), {o, a, b, a, a + kPadSeg, b, b, a + kPadSeg, b + kPadSeg}); }
+	for (int p = 0; p < kS; p++, o += int(kStarV)) for (int i = 0; i < 8; i++) t.insert(t.end(), {o, o + 1 + i, o + 1 + (i + 1) % 8});
+	for (int j = 0; j < 2; j++) for (int i = 0; i < kFlashSeg; i++) { int a = o + j * kFlashSeg + i, b = o + j * kFlashSeg + (i + 1) % kFlashSeg; t.insert(t.end(), {a, a + kFlashSeg, b, b, a + kFlashSeg, b + kFlashSeg}); }
+	trail.v.assign(size_t(o) + kFlashV, Vtx{});
+}
+
+void Game::star(V3 p, V3 v, float size, float life, Col c) {
+	Star& q = stars_[starN_++ % size_t(kStars)]; q.p = p; q.v = v; q.size = size; q.life = q.max = life; q.rot = rng_.range(0, kPi); q.c = c;
+}
+
+void Game::updateTrail(float dt) {
+	const V3 f = fwd(pl.yaw), here = pl.p - f * 30 + V3(0, 0, 40); const float sp = len2D(pl.v);
+	const bool on = pl.sprinting && sp > 900;
 	for (Mark& m : marks_) m.age += dt;
 	while (!marks_.empty() && marks_.back().age > kTrailLife) marks_.pop_back();
-	V3 f = fwd(pl.yaw), here = pl.p - f * 34;
-	if (pl.sprinting && len2D(pl.v) > 900) {
-		if (marks_.empty() || len(marks_.front().p - here) > 17) marks_.insert(marks_.begin(), {here, V3(-f.y, f.x, 0), 0});
-		if (marks_.size() > size_t(kTrail)) marks_.pop_back();
-		if (dt > 0 && rng_.u() < dt * 45) burst(here + V3(0, 0, 45), 1, kSpark, 90, 6, true, -60);
+	if (on) {
+		run_ += sp * dt;
+		if (marks_.empty() || len(marks_.front().p - here) > 17) marks_.insert(marks_.begin(), Mark{here, V3(-f.y, f.x, 0), 0, run_});
+		if (marks_.size() > size_t(kTrail - 1)) marks_.pop_back();
+		starDebt_ += dt * 42; // chispas que se desprenden de la estela y quedan flotando
+		while (starDebt_ > 1) { starDebt_ -= 1; V3 o(rng_.range(-22, 22), rng_.range(-22, 22), rng_.range(-26, 26)); star(here + o, pl.v * .16f + o * 2.2f + V3(0, 0, 30), rng_.range(5, 14), rng_.range(.35f, .8f), rng_.u() < .35f ? Col{1, .95f, .75f} : heat(rng_.range(.1f, .5f))); }
 	}
-	const float off[3] = {-19, 0, 19}, up[3] = {28, 56, 28}; const Col col[3] = {{1, .42f, .06f}, {1, .85f, .45f}, {1, .42f, .06f}};
-	for (size_t k = 0; k < 3; k++) for (size_t i = 0; i < size_t(kTrail); i++) {
-		Mark m = marks_.empty() ? Mark{pl.p, {0, 1, 0}, kTrailLife} : marks_[std::min(i, marks_.size() - 1)];
-		float w = i < marks_.size() ? clampf(1 - m.age / kTrailLife, 0, 1) : 0; w *= smooth(0, 3, float(i) + 1.2f);
-		V3 c = m.p + m.side * off[k] + V3(0, 0, up[k]), s = m.side * (w * (k == 1 ? 9.f : 5.5f));
-		for (size_t j = 0; j < 4; j++) { Vtx& v = trail.v[(k * size_t(kTrail) + i) * 4 + j]; v.p = c + s * (j % 2 ? 1.f : -1.f); v.n = {0, 0, j < 2 ? 1.f : -1.f}; v.c = shade(col[k], .25f + .75f * w); }
+	Vtx* v = trail.v.data();
+	auto put = [&](V3 p, V3 n, Col c, float a) { v->p = p; v->n = n; v->c = c; v->a = clampf(a, 0, 1); v++; };
+
+	// Cintas: halo ancho, núcleo, dos hélices que se cruzan y dos rastros a la altura de las patas.
+	const size_t n = marks_.size() + (on ? 1 : 0); std::vector<Mark> path; path.reserve(n);
+	if (on) path.push_back({here, V3(-f.y, f.x, 0), 0, run_});
+	path.insert(path.end(), marks_.begin(), marks_.end());
+	const float width[kRibbons] = {34, 9, 9, 9, 5, 5}, glow[kRibbons] = {.3f, 1, .95f, .95f, .6f, .6f};
+	for (int r = 0; r < kRibbons; r++) {
+		auto at = [&](size_t i) { const Mark& m = path[std::min(i, n - 1)]; float a = m.s * .021f + (r == 3 ? kPi : 0), R = 21 * smooth(0, .12f, m.age + .03f);
+			return m.p + (r == 2 || r == 3 ? m.side * (std::cos(a) * R) + V3(0, 0, std::sin(a) * R) : r >= 4 ? m.side * (r == 4 ? -12.f : 12.f) - V3(0, 0, 33) : V3()); };
+		for (size_t i = 0; i < size_t(kTrail); i++) {
+			if (n < 2) { for (int j = 0; j < 3; j++) put(pl.p, {0, 0, 1}, {}, 0); continue; }
+			V3 p = at(i), tan = norm(at(i > 0 ? i - 1 : 0) - at(i + 1)), eye = norm(camPos - p), across = norm(cross(tan, eye)); // de cara a la cámara
+			float k = i < n ? clampf(path[i].age / kTrailLife, 0, 1) : 1, w = width[r] * (.35f + .65f * smooth(0, .25f, k)) * (1 - k * k), a = glow[r] * std::pow(1 - k, 1.4f) * (i + 1 < n ? 1.f : 0.f);
+			Col c = heat(r == 0 ? .3f + .7f * k : r == 1 ? k * .8f : .22f + k * .85f);
+			put(p - across * w, eye, c, 0); put(p, eye, c, a); put(p + across * w, eye, c, 0);
+		}
 	}
+	// Huellas de luz
+	for (Print& q : prints_) {
+		q.life = std::max(0.f, q.life - dt); float k = q.life / kPrintLife, a = smooth(0, .7f, k), s = k > 0 ? 1.05f + .25f * smooth(.8f, 1, k) : 0; V3 z = cross(q.x, q.y); Col c = heat(.85f * (1 - k));
+		for (const float (&d)[4] : kPad) {
+			V3 m = q.p + (q.x * d[0] + q.y * d[1]) * s; put(m, z, c, a * .9f);
+			for (float e : {.72f, 1.25f}) for (int i = 0; i < kPadSeg; i++) { float g = 2 * kPi * float(i) / kPadSeg; put(m + (q.x * (std::cos(g) * d[2]) + q.y * (std::sin(g) * d[3])) * (s * e), z, c, e < 1 ? a * .75f : 0); }
+		}
+	}
+	// Estrellas de cuatro puntas que titilan
+	for (Star& q : stars_) {
+		q.life = std::max(0.f, q.life - dt); q.v *= 1 - std::min(1.f, dt * 3); q.p += q.v * dt; q.rot += dt * 1.6f;
+		V3 eye = norm(camPos - q.p), x = norm(cross(V3(0, 0, 1), eye)), y = cross(eye, x); float k = q.life / q.max, s = q.size * smooth(0, .3f, k) * (.75f + .25f * std::sin(q.life * 45 + q.rot * 5));
+		put(q.p, eye, mix(q.c, {1, 1, 1}, .5f), k > 0 ? 1.f : 0.f);
+		for (int i = 0; i < 8; i++) { float g = q.rot * .25f + float(i) * kPi / 4, l = s * (i % 2 ? .2f : i % 4 ? .65f : 1.f); put(q.p + (x * std::cos(g) + y * std::sin(g)) * l, eye, q.c, i % 2 && k > 0 ? .35f : 0); }
+	}
+	// Anillo del arranque
+	flash_ += dt; float k = clampf(flash_ / .38f, 0, 1), R = 25 + 120 * (1 - (1 - k) * (1 - k)), T = 20 * (1 - k); V3 fy(-flashX_.y, flashX_.x, 0), c0 = flashP_ + flashX_ * (flash_ < .38f ? 40 * k : 0);
+	for (int j = 0; j < 3; j++) for (int i = 0; i < kFlashSeg; i++) { float g = 2 * kPi * float(i) / kFlashSeg; put(c0 + (fy * std::cos(g) + V3(0, 0, std::sin(g))) * (k < 1 ? R + float(j - 1) * T : 0), flashX_, heat(k * .7f), j == 1 ? 1 - k : 0); }
 }
 
 void Game::buildLibrary() {
@@ -524,7 +600,7 @@ void Game::buildLibrary() {
 	Mesh& h = library[LM_Heart]; h = sculpt({limb({0, 0, -18}, {0, -9, 6}, 3, 11, {1, .06f, .12f}, 0, 4), limb({0, 0, -18}, {0, 9, 6}, 3, 11, {1, .06f, .12f}, 0, 4)}, 2.2f); h.mat = Mat::Glow;
 
 	const Col tints[5] = {{1, 1, 1}, {1, .78f, .55f}, {.62f, .62f, .7f}, {1, .9f, .7f}, {.8f, .6f, .5f}};
-	for (int i = 0; i < 5; i++) { PoseIn q; q.anim = i % 2 ? Anim::Victory : Anim::Idle; q.time = .25f; library[size_t(LM_Puppy0 + i)] = dog.bakeStill(q, .55f, tints[i]); }
+	for (int i = 0; i < 5; i++) { PoseIn q; q.anim = i % 2 ? Anim::Victory : Anim::Idle; q.time = .25f; q.t = i % 2 ? .75f : .25f; library[size_t(LM_Puppy0 + i)] = dog.bakeStill(q, .55f, tints[i]); }
 
 	const Col sk{.33f, .45f, .16f}, sh{.3f, .17f, .07f};
 	std::vector<Prim> tp{blob({0, 0, 62}, {66, 56, 46}, sh, 0, 5), blob({0, 0, 34}, {68, 58, 18}, {.72f, .6f, .32f}, 0, 6), limb({55, 0, 50}, {88, 0, 86}, 17, 15, sk, 0, 8), blob({98, 0, 98}, {26, 22, 21}, sk, 0, 8)};
